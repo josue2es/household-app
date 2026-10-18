@@ -13,12 +13,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi.responses import FileResponse, Response
-from nicegui import ui, app as nicegui_app
+from nicegui import ui, run, app as nicegui_app
 
 from app.database import get_db, init_db
 from app import auth, pwa, theme
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, TaskCheck
-from app.services.check_service import KIND_PHOTO
+from app.services.check_service import KIND_PHOTO, purge_stale_checks
 from app.services.photo_service import photo_file
 from app.pages import (
     login_page, tasks_page, add_task_page, groceries_page,
@@ -148,6 +148,10 @@ logging.getLogger("household").setLevel(logging.INFO)
 init_db()  # Create tables if missing
 pwa.setup()  # Installable app: manifest, service worker, install banner
 theme.setup()  # Colors, font, rounded cards and buttons (app/theme.py)
+
+# Delete the checks nobody rated in time, with their photos: once at start-up,
+# then every hour (see PENDING_KEEP_DAYS in app/services/check_service.py).
+nicegui_app.timer(3600, lambda: run.io_bound(purge_stale_checks))
 
 # `storage_secret` is required for app.storage.user. In production set via env var.
 STORAGE_SECRET = os.environ.get("STORAGE_SECRET", "dev-secret-change-me")

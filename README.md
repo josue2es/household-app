@@ -53,7 +53,7 @@ Every user has one of three roles. It decides which tabs they see at the bottom 
 
 | Role | Shown as | Tabs | Can |
 |---|---|---|---|
-| `admin` | Administrador | Tareas, Revisión, Compras, Usuarios | See everything the housekeeper and the manager do (Revisión is read-only for admins); create and manage manager and housekeeper accounts; add tasks |
+| `admin` | Administrador | Tareas, Revisión, Compras, Usuarios | See everything the housekeeper and the manager do (on Revisión they can't rate, but can delete pending checks); create and manage manager and housekeeper accounts; add tasks |
 | `manager` | Supervisor | Revisión, Tareas, Compras | Rate the housekeeper's photos, inspect 2 more tasks a day with their own photo, comment; add tasks |
 | `housekeeper` | Ama de llaves | Tareas, Compras, Evaluaciones | Do the chores, prove 2 of them with a photo each day, read the manager's ratings and comments |
 
@@ -74,7 +74,9 @@ Each day, the first time a housekeeper opens the app, 4 of the day's tasks are d
 
 Nothing is drawn on days no housekeeper opens the app, nor while no housekeeper account exists, so admins and managers never need photos on their own. If fewer than 4 tasks are scheduled for a day, fewer are drawn (photo tasks first).
 
-**Revisión** (managers, read-only for admins) shows a day's checks with their photos; ‹ › moves between days. The manager rates each one from 1 to 5 stars, with an optional comment on what was wrong, and can edit it later. A photo task can be rated as soon as its photo arrives, or from the next day on without a photo (to record that it wasn't done). Earlier days that still have something to rate are listed at the top, and the tab's red badge counts what's waiting.
+**Revisión** (managers; admins see it too) shows a day's checks with their photos; ‹ › moves between days. The manager rates each one from 1 to 5 stars, with an optional comment on what was wrong, and can edit it later. A photo task can be rated as soon as its photo arrives, or from the next day on without a photo (to record that it wasn't done). Earlier days that still have something to rate are listed at the top, and the tab's red badge counts what's waiting.
+
+**Pending checks expire.** A check nobody rated is deleted, with its photo, 2 days after its day: one from Monday can still be rated on Tuesday and Wednesday, and is gone on Thursday. Rated checks are kept. This runs when the app starts and then every hour (`PENDING_KEEP_DAYS` in `app/services/check_service.py`). Admins can also delete a pending check right away with the trash icon on its card on **Revisión**; if the housekeeper already did the task, it stays completed. A day's checks are drawn only once (the `check_draws` table remembers it), so deleting them doesn't bring new ones.
 
 **Evaluaciones** (housekeeper) lists the ratings and comments of the last 60 days, newest first, plus the 30-day average. New ones are marked *Nuevo* and counted on the tab's badge until she opens the page; an edited review counts as new again. Today's ratings also appear on her photo tasks in **Tareas**.
 
@@ -556,6 +558,7 @@ SQLite file: `data/household.db`
 | `tasks` | Task definitions (name, frequency type, frequency config as JSON) |
 | `task_logs` | Immutable completion records (task, user, timestamp) |
 | `task_checks` | The [daily photo checks](#daily-photo-checks): day, kind (`photo` / `inspection`), task, photo, and the manager's rating and comment |
+| `check_draws` | The days whose checks have been drawn, so deleting checks never triggers a new draw |
 | `grocery_items` | Item catalog with purchase counts for autocomplete sorting |
 | `active_shopping_items` | Current shopping list (pending and purchased entries) |
 

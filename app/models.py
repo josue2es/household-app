@@ -174,6 +174,22 @@ class TaskCheck(Base):
         return f"<TaskCheck {self.day} {self.kind}#{self.slot} task={self.task_id}>"
 
 
+class CheckDraw(Base):
+    """
+    A day whose checks have been drawn (see check_service.ensure_daily_checks).
+
+    Kept apart from the checks themselves, so that deleting a day's checks
+    (an admin on the Revisión page) doesn't make the app draw new ones.
+    """
+    __tablename__ = "check_draws"
+
+    day = Column(Date, primary_key=True)  # local calendar day (LOCAL_TZ)
+    drawn_at = Column(DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<CheckDraw {self.day}>"
+
+
 # ============================================================
 # GROCERY_ITEMS  (the "library" of all known items)
 # ============================================================
