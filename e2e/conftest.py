@@ -117,6 +117,9 @@ def open_app(browser, base_url, request):
         headers = {"X-Forwarded-For": from_address} if from_address else {}
         context = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
                                       is_mobile=True, has_touch=True, locale="es-MX",
+                                      # the household's time zone (UTC-6, like LOCAL_TZ),
+                                      # so "today" in the browser is the app's today
+                                      timezone_id="America/El_Salvador",
                                       extra_http_headers=headers)
         contexts.append(context)
         page = context.new_page()

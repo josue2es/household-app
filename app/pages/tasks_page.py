@@ -5,6 +5,7 @@ from nicegui import ui, run
 from app import auth
 from app.database import get_db
 from app.live import LiveView
+from app.services.day_off_service import is_day_off
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, local_time, show_error,
@@ -67,7 +68,7 @@ def _fingerprint() -> tuple:
     """What this page shows, in short: it changes whenever the page should (app/live.py)."""
     today = datetime.now(LOCAL_TZ).date()
     with get_db() as db:
-        return today, tasks_fingerprint(db), checks_fingerprint(db, today)
+        return today, tasks_fingerprint(db), checks_fingerprint(db, today), is_day_off(db, today)
 
 
 def _build_page(user: dict, view: dict, refresh):
@@ -137,6 +138,21 @@ def _build_page(user: dict, view: dict, refresh):
     # Split pending into specific-date vs flexible
     scheduled = [row for row in pending_data if row[3] in SPECIFIC_DATE_TYPES]
     flexible  = [row for row in pending_data if row[3] not in SPECIFIC_DATE_TYPES]
+
+    with get_db() as db:
+        day_off = is_day_off(db, today)
+
+    if day_off:
+        with ui.card().classes("w-full p-4 bg-indigo-50 border-indigo-200"):
+            with ui.row().classes("items-center gap-3 no-wrap"):
+                ui.icon("beach_access", size="28px").classes("text-primary")
+                with ui.column().classes("gap-0"):
+                    if user["role"] == ROLE_HOUSEKEEPER:
+                        ui.label("Hoy es tu día libre").classes("font-semibold")
+                        ui.label("No hay revisiones hoy. ¡Descansa!").classes("text-sm text-muted")
+                    else:
+                        ui.label("Día libre de la ama de llaves").classes("font-semibold")
+                        ui.label("Hoy no se sortean revisiones.").classes("text-sm text-muted")
 
     # --- Today's progress ---
     photos_taken = sum(1 for c in photo_checks if c["photo_url"])

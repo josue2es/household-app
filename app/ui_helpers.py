@@ -129,6 +129,7 @@ def _account_menu(user: dict):
             ui.separator()
             if user.get("role") in (ROLE_ADMIN, ROLE_MANAGER):
                 _menu_link("checklist", "Todas las tareas", "/tasks/all")
+                _menu_link("beach_access", "Días libres", "/days-off")
                 ui.separator()
             with ui.menu_item(on_click=_handle_logout).classes("gap-3 text-negative"):
                 ui.icon("logout", size="20px")

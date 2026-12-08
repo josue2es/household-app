@@ -197,6 +197,25 @@ class CheckDraw(Base):
 
 
 # ============================================================
+# DAYS OFF  (days the housekeeper doesn't work)
+# ============================================================
+class DayOff(Base):
+    """
+    A day the housekeeper doesn't work: no checks are drawn, no morning
+    reminder is sent, and the day doesn't count as missed in the stats.
+    Admins and managers mark them on the "Días libres" page.
+    """
+    __tablename__ = "days_off"
+
+    day = Column(Date, primary_key=True)  # local calendar day (LOCAL_TZ)
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<DayOff {self.day}>"
+
+
+# ============================================================
 # GROCERY_ITEMS  (the "library" of all known items)
 # ============================================================
 class GroceryItem(Base):

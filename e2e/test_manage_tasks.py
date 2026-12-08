@@ -73,3 +73,23 @@ def test_housekeeper_cannot_manage_tasks(open_app, base_url):
     rosa.wait_for_url("**/tasks")
     rosa.goto(base_url + "/tasks/1/edit")
     rosa.wait_for_url("**/tasks")
+
+
+def test_manager_marks_today_as_a_day_off(open_app, base_url):
+    rosa = open_app("Rosa")
+    expect(rosa.get_by_text("Hoy es tu día libre")).to_have_count(0)
+
+    marta = open_app("Marta")
+    marta.locator(".q-header .q-avatar").click()
+    marta.get_by_text("Días libres").click()
+    marta.wait_for_url("**/days-off")
+    wait_until_connected(marta)
+    marta.locator(".q-date__today").click()  # today's square in the calendar
+    expect(marta.get_by_text("Día libre agregado")).to_be_visible()
+    expect(marta.locator(".q-chip", has_text="Hoy")).to_be_visible()
+
+    expect(rosa.get_by_text("Hoy es tu día libre")).to_be_visible(timeout=SOON)  # live
+
+    marta.locator(".q-date__today").click()  # and back
+    expect(marta.get_by_text("Día libre quitado")).to_be_visible()
+    expect(rosa.get_by_text("Hoy es tu día libre")).to_have_count(0, timeout=SOON)

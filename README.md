@@ -84,6 +84,8 @@ Nothing is drawn on days no housekeeper opens the app, nor while no housekeeper 
 
 **Evaluaciones** (housekeeper) lists the ratings and comments of the last 60 days, newest first, plus the 30-day average. New ones are marked *Nuevo* and counted on the tab's badge until she opens the page; an edited review counts as new again. Today's ratings also appear on her photo tasks in **Tareas**.
 
+**Días libres** (admins and managers, from the avatar menu): tap the days the housekeeper doesn't work on a calendar. On a day off no checks are drawn, the morning reminder isn't sent, the day doesn't count as missed in the stats, and **Tareas** says so (*Hoy es tu día libre*). Marking a day off after that day's checks were drawn leaves them as they are (an admin can delete them).
+
 Photos are shrunk to at most 1600 px and saved as JPEG (a few hundred KB each) in `data/photos/<date>/`, so they are kept with the database and included in the Docker volume. Only logged-in users can open them, and the housekeeper can't open an inspection's photo before it's rated.
 
 If several housekeepers have accounts, they share the same daily checks and feedback (tasks belong to the household, not to a person).
@@ -617,6 +619,7 @@ SQLite file: `data/household.db`
 | `task_logs` | Immutable completion records (task, user, timestamp) |
 | `task_checks` | The [daily photo checks](#daily-photo-checks): day, kind (`photo` / `inspection`), task, photo, and the manager's rating and comment |
 | `check_draws` | The days whose checks have been drawn, so deleting checks never triggers a new draw |
+| `days_off` | The housekeeper's days off (no checks drawn) |
 | `grocery_items` | Item catalog with purchase counts for autocomplete sorting |
 | `active_shopping_items` | Current shopping list (pending and purchased entries) |
 

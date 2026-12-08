@@ -17,6 +17,7 @@ from nicegui import ui, run
 from app import auth
 from app.database import get_db
 from app.live import LiveView
+from app.services.day_off_service import is_day_off
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_LABELS, ROLE_HOUSEKEEPER, TaskCheck
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, star_rating,
@@ -85,6 +86,7 @@ def _build_page(day: date, today: date, can_edit: bool, can_delete: bool, refres
         photo_checks = [_check_data(db, c, today) for c in get_checks(db, day, KIND_PHOTO)]
         inspections = [_check_data(db, c, today) for c in get_checks(db, day, KIND_INSPECTION)]
         earlier_pending = pending_review_days(db, today) if day == today else []
+        day_off = is_day_off(db, day)
         avg, count = average_rating(db, today - timedelta(days=29))
 
     _day_navigator(day, today)
@@ -112,6 +114,9 @@ def _build_page(day: date, today: date, can_edit: bool, can_delete: bool, refres
             ui.label(f"({count})").classes("text-xs text-muted")
 
     if not photo_checks and not inspections:
+        if day_off:
+            empty_state("beach_access", "Día libre", f"No se sortean revisiones el día libre de la {HOUSEKEEPER}.")
+            return
         if day < today - timedelta(days=PENDING_KEEP_DAYS):
             hint = f"Las revisiones sin evaluar se borran a los {PENDING_KEEP_DAYS} días."
         else:

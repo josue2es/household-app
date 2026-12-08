@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import ROLE_HOUSEKEEPER, Task, TaskCheck, CheckDraw, User
+from app.services.day_off_service import is_day_off
 from app.services.photo_service import save_photo, delete_photo
 from app.services.task_service import (
     LOCAL_TZ,
@@ -82,6 +83,8 @@ def ensure_daily_checks(day: date | None = None) -> None:
                 # Drawn before check_draws existed: just record it.
                 db.add(CheckDraw(day=day))
                 return
+            if is_day_off(db, day):
+                return  # the housekeeper's day off: nothing to check
             checks = _draw(db, day)
             if checks:  # nothing to draw yet: try again on the next visit
                 db.add(CheckDraw(day=day))
