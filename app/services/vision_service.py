@@ -1,9 +1,11 @@
 """
-Vision service — identifies a grocery product from a photo using Gemini.
+Gemini service — identifies a grocery product from a photo, and guesses
+the category of new items typed or spoken on the shopping list.
 
 Pure Python (httpx only, no NiceGUI dependency) so it can be exercised
 in isolation. The API key never leaves the server: the browser only
-uploads the photo bytes to us, and we call Gemini from here.
+uploads the photo bytes (or the item names) to us, and we call Gemini
+from here.
 """
 import base64
 import json
@@ -153,15 +155,31 @@ async def _identify(
         },
     }
 
+    result = await _generate(payload, model, api_key)
+
+    name = str(result.get("nombre") or "").strip()
+    if not result.get("reconocido") or not name:
+        raise VisionUnrecognized("No se reconoció ningún producto en la foto",
+                                 f"model answered {json.dumps(result, ensure_ascii=False)}")
+
+    category = result.get("categoria") or "Otros"
+    if category not in CATEGORIES:
+        category = "Otros"
+
+    return name, category
+
+
+async def _generate(payload: dict, model: str, api_key: str, timeout: float = REQUEST_TIMEOUT) -> dict:
+    """Send a generateContent request and return the JSON answer, or raise a VisionError."""
     url = GEMINI_ENDPOINT.format(model=model)
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
 
     try:
-        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(url, headers=headers, json=payload)
     except httpx.TimeoutException as e:
         raise VisionError("Gemini no respondió a tiempo",
-                          f"no response within {REQUEST_TIMEOUT:.0f} s ({type(e).__name__})") from e
+                          f"no response within {timeout:.0f} s ({type(e).__name__})") from e
     except httpx.HTTPError as e:
         raise VisionError("No se pudo conectar con Gemini", f"{type(e).__name__}: {e}") from e
 
@@ -177,18 +195,74 @@ async def _identify(
             f"{response.text[:300]!r}",
         ) from e
 
-    result = _parse_result(body)
+    return _parse_result(body)
 
-    name = str(result.get("nombre") or "").strip()
-    if not result.get("reconocido") or not name:
-        raise VisionUnrecognized("No se reconoció ningún producto en la foto",
-                                 f"model answered {json.dumps(result, ensure_ascii=False)}")
 
-    category = result.get("categoria") or "Otros"
-    if category not in CATEGORIES:
-        category = "Otros"
+# --- Guessing the category of new items ---
 
-    return name, category
+CATEGORY_TIMEOUT = 20.0  # the person is waiting to see the item added
+
+CATEGORY_PROMPT = """\
+Clasifica cada artículo de la lista de compras de un hogar hispanohablante en una de las
+categorías permitidas. Guía:
+  Despensa (arroz, frijoles, café, aceite, enlatados), Frescos (frutas y verduras),
+  Carnes y Lácteos (huevos, queso, leche, pollo, carne), Panadería (tortillas, pan),
+  Cuidado Personal (papel higiénico, shampoo, pasta dental), Limpieza del Hogar (detergente,
+  jabón de trastes, escobas), Mascotas (comida y artículos para mascotas), Otros (pilas,
+  cerillos, focos y todo lo demás).
+Devuelve cada artículo con el nombre EXACTAMENTE como aparece abajo.
+
+Artículos:
+{names}
+"""
+
+
+def category_guessing_available() -> bool:
+    return bool(_get_api_key())
+
+
+async def guess_categories(names: list[str], ref: str = "-") -> dict[str, str]:
+    """
+    The category of each new item, by name: {"Mantequilla": "Carnes y Lácteos"}.
+    A name Gemini leaves out gets "Otros". Raises a VisionError if the call fails.
+    """
+    api_key = _get_api_key()
+    if not api_key:
+        raise VisionNotConfigured("Falta configurar GEMINI_API_KEY en el servidor",
+                                  "GEMINI_API_KEY is not set")
+    model = _get_model()
+    payload = {
+        "contents": [{"parts": [{"text": CATEGORY_PROMPT.format(
+            names="\n".join(f"- {name}" for name in names))}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {"articulos": {"type": "ARRAY", "items": {
+                    "type": "OBJECT",
+                    "properties": {"nombre": {"type": "STRING"},
+                                   "categoria": {"type": "STRING", "enum": CATEGORIES}},
+                    "required": ["nombre", "categoria"],
+                }}},
+                "required": ["articulos"],
+            },
+        },
+    }
+    started = time.monotonic()
+    try:
+        result = await _generate(payload, model, api_key, timeout=CATEGORY_TIMEOUT)
+    except VisionError as e:
+        log.error("[%s] Category guess failed after %.1f s (model %s, %d item(s)): %s | %s",
+                  ref, time.monotonic() - started, model, len(names), e, e.detail)
+        raise
+    answers = {}
+    for entry in result.get("articulos") or []:
+        if isinstance(entry, dict) and entry.get("categoria") in CATEGORIES:
+            answers[str(entry.get("nombre", "")).strip().lower()] = entry["categoria"]
+    guesses = {name: answers.get(name.lower(), "Otros") for name in names}
+    log.info("[%s] Guessed categories in %.1f s (model %s): %s",
+             ref, time.monotonic() - started, model, guesses)
+    return guesses
 
 
 def _http_error(response: httpx.Response, model: str) -> VisionError:

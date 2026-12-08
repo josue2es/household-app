@@ -11,4 +11,25 @@ dependencies = [
     "httpx>=0.28.1",
     "python-dotenv>=1.2.4",
     "pillow>=12.3.0",
+    "alembic>=1.20.1",
+    "pywebpush>=2.5.0",
 ]
+
+[dependency-groups]
+dev = [
+    "playwright>=1.65.3",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff.lint]
+# Only the "real mistake" checks (unused imports, undefined names, ...);
+# no style rules, so the code keeps its own formatting.
+select = ["F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]  # so tests can `import app`
+# The app stores UTC-naive times with datetime.utcnow(), which Python 3.12+
+# flags as deprecated but still supports.
+filterwarnings = ["ignore:datetime.datetime.utcnow:DeprecationWarning"]

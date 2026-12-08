@@ -18,7 +18,7 @@ from pathlib import Path
 # may not be on sys.path. This ensures `app.*` imports always resolve.
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from datetime import date, datetime, timezone
+from datetime import date, timezone
 from mcp.server.mcpserver import MCPServer
 
 from app.database import get_db

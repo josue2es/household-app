@@ -14,6 +14,8 @@ Built with Python, [NiceGUI](https://nicegui.io/), and SQLite. Deployed via Dock
 
 Tap your name, then type your password. Each phone remembers who logged in last and selects them next time, so usually only the password is needed. To log out, tap your avatar (top right) and then **Cerrar sesión**.
 
+After 5 wrong passwords in 15 minutes, that person can't log in from that phone (or network) for 15 minutes, so nobody can find a password by trying many. The app warns when 2 attempts are left. Other people can still log in from the same phone. (Behind [Caddy](#https-with-caddy-and-cloudflare), the visitor's address comes from the `X-Forwarded-For` header Caddy adds.)
+
 ### Tareas (Chores)
 
 Track recurring and one-off household tasks. The dashboard shows only what is due today, divided into two sections:
@@ -23,11 +25,15 @@ Track recurring and one-off household tasks. The dashboard shows only what is du
 
 At the top, a card greets the user and shows how much of today's work is done (e.g. `2/6`; tasks without a fixed day are counted apart).
 
+**Hoy | Semana** at the top switches to the next 7 days: the daily chores once, then each day's other fixed-day tasks (days off marked), and when each flexible task is due. Tasks are ticked off in **Hoy**.
+
 Tap the circle to complete a task. A bar with **Deshacer** shows for a few seconds in case it was a mistake. Completed tasks are folded under **Completadas hoy** at the bottom; open it to see who did each one and when, and to reactivate one (↶).
 
 Above them, **Con foto de comprobación** lists the day's [photo tasks](#daily-photo-checks): these are completed by taking a photo instead of tapping the circle.
 
-Admins and managers can add tasks (the **+** button); the housekeeper can't.
+Admins and managers can add tasks (the **+** button); the housekeeper can't. **Administrar tareas** (at the bottom of **Tareas**, or in the avatar menu) lists every task with when it repeats: tap one to change it, or use its ⋮ menu to delete it. A deleted task disappears from the lists, together with its unrated reviews; what was already done stays in the history.
+
+A task can be **assigned to a person** (*Asignada a* in the task's form). Then it only appears on that person's list, with a *Para ti* label; unassigned tasks appear for everyone. Admins and managers always see all tasks, each with the name of the person it's for.
 
 #### Frequency types
 
@@ -53,8 +59,8 @@ Every user has one of three roles. It decides which tabs they see at the bottom 
 
 | Role | Shown as | Tabs | Can |
 |---|---|---|---|
-| `admin` | Administrador | Tareas, Revisión, Compras, Usuarios | See everything the housekeeper and the manager do (Revisión is read-only for admins); create and manage manager and housekeeper accounts; add tasks |
-| `manager` | Supervisor | Revisión, Tareas, Compras | Rate the housekeeper's photos, inspect 2 more tasks a day with their own photo, comment; add tasks |
+| `admin` | Administrador | Tareas, Revisión, Compras, Usuarios | See everything the housekeeper and the manager do (on Revisión they can't rate, but can delete pending checks); create and manage manager and housekeeper accounts; add, edit, assign and delete tasks |
+| `manager` | Supervisor | Revisión, Tareas, Compras | Rate the housekeeper's photos, inspect 2 more tasks a day with their own photo, comment; add, edit, assign and delete tasks |
 | `housekeeper` | Ama de llaves | Tareas, Compras, Evaluaciones | Do the chores, prove 2 of them with a photo each day, read the manager's ratings and comments |
 
 The Spanish names are in `ROLE_LABELS` in `app/models.py`.
@@ -67,22 +73,51 @@ Users that existed before roles were added became admins automatically on the fi
 
 ### Daily photo checks
 
-Each day, the first time a housekeeper opens the app, 4 of the day's tasks are drawn at random from those with a fixed day (`Diario`, `Semanal (día específico)`, `Días específicos`, `Mensual (día específico)`, `Una sola vez`; flexible "any day" tasks are never drawn, since they may not be planned for today):
+Each day, the first time a housekeeper opens the app, 4 of the day's tasks are drawn at random from those with a fixed day (`Diario`, `Semanal (día específico)`, `Días específicos`, `Mensual (día específico)`, `Una sola vez`; flexible "any day" tasks are never drawn, since they may not be planned for today; neither are tasks assigned to an admin or a manager):
 
 - **2 photo tasks** — the housekeeper sees them at the top of **Tareas** and completes them with **Tomar foto y completar**, which opens the phone's camera directly (no gallery, so the photo is taken on the spot). A task someone already completed that day isn't drawn as a photo task. Until it's rated she can take the photo back (↶) and retake it.
 - **2 inspections** — only the manager sees these. They check the task in person, take a photo, and rate it. The housekeeper doesn't know which tasks they are until they are rated.
 
 Nothing is drawn on days no housekeeper opens the app, nor while no housekeeper account exists, so admins and managers never need photos on their own. If fewer than 4 tasks are scheduled for a day, fewer are drawn (photo tasks first).
 
-**Revisión** (managers, read-only for admins) shows a day's checks with their photos; ‹ › moves between days. The manager rates each one from 1 to 5 stars, with an optional comment on what was wrong, and can edit it later. A photo task can be rated as soon as its photo arrives, or from the next day on without a photo (to record that it wasn't done). Earlier days that still have something to rate are listed at the top, and the tab's red badge counts what's waiting.
+**Revisión** (managers; admins see it too) shows a day's checks with their photos; ‹ › moves between days. The manager rates each one from 1 to 5 stars, with an optional comment on what was wrong, and can edit it later. A photo task can be rated as soon as its photo arrives, or from the next day on without a photo (to record that it wasn't done). Earlier days that still have something to rate are listed at the top, and the tab's red badge counts what's waiting.
+
+**Pending checks expire.** A check nobody rated is deleted, with its photo, 2 days after its day: one from Monday can still be rated on Tuesday and Wednesday, and is gone on Thursday. Rated checks are kept. This runs when the app starts and then every hour (`PENDING_KEEP_DAYS` in `app/services/check_service.py`). Admins can also delete a pending check right away with the trash icon on its card on **Revisión**; if the housekeeper already did the task, it stays completed. A day's checks are drawn only once (the `check_draws` table remembers it), so deleting them doesn't bring new ones.
 
 **Evaluaciones** (housekeeper) lists the ratings and comments of the last 60 days, newest first, plus the 30-day average. New ones are marked *Nuevo* and counted on the tab's badge until she opens the page; an edited review counts as new again. Today's ratings also appear on her photo tasks in **Tareas**.
+
+**Días libres** (admins and managers, from the avatar menu): tap the days the housekeeper doesn't work on a calendar. On a day off no checks are drawn, the morning reminder isn't sent, the day doesn't count as missed in the stats, and **Tareas** says so (*Hoy es tu día libre*). Marking a day off after that day's checks were drawn leaves them as they are (an admin can delete them).
 
 Photos are shrunk to at most 1600 px and saved as JPEG (a few hundred KB each) in `data/photos/<date>/`, so they are kept with the database and included in the Docker volume. Only logged-in users can open them, and the housekeeper can't open an inspection's photo before it's rated.
 
 If several housekeepers have accounts, they share the same daily checks and feedback (tasks belong to the household, not to a person).
 
 ---
+
+### Notifications
+
+Hogar can alert phones even when the app is closed:
+
+| Who | When | Message |
+|---|---|---|
+| Managers | The housekeeper sends a proof photo | *Nueva foto para revisar — Rosa terminó «Sacar la basura»* |
+| Housekeepers | A check is rated (or a rating is edited) | *Nueva evaluación ★★★★☆ — «Sacar la basura»: comment* |
+| Housekeepers | Every morning at `PUSH_REMINDER_HOUR` (8 a.m.), except on days off | *Buenos días — Hoy tienes 6 tareas* |
+
+Each person turns them on **on each phone**: avatar menu → **Activar notificaciones** (the phone asks for permission and a test notification arrives). Tap it again to turn them off on that phone. Tapping a notification opens the page it's about.
+
+Requirements: the app must be opened over **HTTPS** (see [Caddy](#https-with-caddy-and-cloudflare)); on an **iPhone**, notifications only work in the [installed app](#installing-the-app-pwa) (iOS 16.4 or later), so install it first. The app makes its own key pair on first start (`data/vapid_private.pem`, included in the [backups](#backups)); there's nothing to configure, but set `PUSH_CONTACT` to your email so the push services can reach you if something's wrong. (`app/services/push_service.py`)
+
+### Estadísticas
+
+Admins and managers open **Estadísticas** from the avatar menu:
+
+- **Hechas a tiempo**: the share of the housekeeper's tasks done on their day over the last 4 weeks, and how it changed from the 4 before.
+- **Calificación**: the average stars of the last 30 days.
+- **Tareas hechas por semana** (the last 8 weeks) and **Calificación promedio por semana**: tap a bar or a point for the details; **Ver los datos** shows the numbers as a table.
+- **Las que más se quedan sin hacer**: the chores left undone most often in the last 30 days, e.g. *Limpiar baños — 7 de 14 días*.
+
+What counts: tasks with a fixed day that are unassigned or the housekeeper's, on days that are over, from the day each task was created, not on days off. Flexible tasks have no day to miss, so they aren't counted; neither are deleted tasks. (`app/services/stats_service.py`)
 
 ### Installing the app (PWA)
 
@@ -103,10 +138,13 @@ A shared shopping list with a smart search field.
 
 - Type to search items already in the catalog (autocomplete). The catalog is sorted by how often each item has been purchased, so frequently bought items appear first.
 - Press **+** or the keyboard's Enter key to add the item. Items already on the list aren't added twice.
-- If you type a name not in the catalog, a dialog asks for its category: tap one and the new item is saved and added.
+- If you type a name not in the catalog, Gemini guesses its category and the item is added right away; the bar that confirms it has **Cambiar** in case the guess is wrong. Without `GEMINI_API_KEY` (or if Gemini fails), a dialog asks for the category instead.
+- **Dictate** with the 🎤 in the field (on phones and browsers that recognize speech; it needs HTTPS): say *«leche, huevos y tortillas»* and each one is added. New items get Gemini's category, or *Otros* without it.
 - Items are grouped by category on the list, one card per category.
 - Tap the circle or the item's name to mark it as purchased (increments its purchase count for future sorting). A bar with **Deshacer** shows for a few seconds in case it was a mistake.
-- Use the ⋮ menu to remove an item without marking it purchased (also with **Deshacer**).
+- Use the ⋮ menu to add a **note** to an item for this time (*2 L, sin lactosa*), to change its category, or to remove it without marking it purchased (also with **Deshacer**).
+- **Lo de siempre**: a row of the items bought most often that aren't on the list; tap one to add it.
+- **Compartir** sends the list, by category and with its notes, through the phone's share menu (WhatsApp, Telegram, a message…); on a computer it opens WhatsApp.
 - Tap the 📷 button next to the field to open the phone's camera, take a photo of a product, and let Gemini identify its name and category. A confirmation dialog lets you review/edit both before adding it to the list. Requires `GEMINI_API_KEY` to be configured; without it the button is hidden, and admins see a hint to set it up. If the product can't be identified, a message stays on screen with the reason and a reference code (see [Photo identification problems](#photo-identification-problems)).
 
 #### Categories
@@ -122,6 +160,14 @@ A shared shopping list with a smart search field.
 | Mascotas | Pet food |
 | Otros | Batteries, matches, lightbulbs |
 
+### Live updates
+
+Open pages follow what others do, within a few seconds and without reloading: an item added or bought on another phone appears or disappears on the shopping list, a completed task updates everyone's **Tareas**, and the red counters on the tabs update by themselves. Changes made through the [MCP server](#mcp-server-ai-agent-access) show up too.
+
+**Revisión** is the exception: since the manager may be typing a comment, it shows a **Hay novedades · Actualizar** button instead of redrawing on its own. Nothing redraws while a dialog or a ⋮ menu is open.
+
+(How: each page checks a small summary of its data every 4 seconds and redraws when it changed — `app/live.py`.)
+
 ---
 
 ## Tech stack
@@ -129,7 +175,7 @@ A shared shopping list with a smart search field.
 | Layer | Technology |
 |---|---|
 | UI framework | [NiceGUI](https://nicegui.io/) 3 (Python, renders Quasar/Vue in the browser) |
-| ORM | SQLAlchemy 2.1 |
+| ORM | SQLAlchemy 2.1, with [Alembic](https://alembic.sqlalchemy.org/) migrations (`app/migrations/`) |
 | Database | SQLite (single file at `data/household.db`) |
 | Auth | bcrypt password hashing + NiceGUI browser session storage |
 | Vision AI | Google Gemini API (`gemini-3-pro-preview`) — identifies grocery items from a photo |
@@ -138,6 +184,7 @@ A shared shopping list with a smart search field.
 | Look and feel | Colors and button defaults in `app/theme.py`, shared styles in `app/static/theme.css`, layout (header, bottom nav, building blocks) in `app/ui_helpers.py` |
 | Dependencies | [uv](https://docs.astral.sh/uv/) — declared in `pyproject.toml`, pinned in `uv.lock`; used both locally and in the Docker image |
 | Deployment | Docker + Docker Compose, or systemd services (`deploy/`) |
+| Tests | [pytest](https://pytest.org/) for the app's rules, [Playwright](https://playwright.dev/python/) for the browser flows, [Ruff](https://docs.astral.sh/ruff/) for mistakes; run on every pull request by GitHub Actions |
 
 ---
 
@@ -293,17 +340,42 @@ Keep `/sse` and `/messages/*` at the root of the domain: the MCP server tells cl
 
 ---
 
+## Tests
+
+Two kinds of tests, both run by GitHub Actions on every pull request (`.github/workflows/tests.yml`):
+
+- **Unit tests** (`tests/`) check the app's rules directly: when each frequency type is due, the daily draw, reviews, the shopping list, accounts. Each test gets its own empty database in a temporary folder. They take a few seconds.
+- **Browser tests** (`e2e/`) start the real app on a throwaway database filled with demo data (`e2e/seed.py`) and use it in Chromium at phone size: logging in, completing and undoing tasks, photos, the shopping list, reviews. Screenshots of failed tests are saved in `e2e-artifacts/`.
+
+```bash
+uv run pytest                        # unit tests
+uv run ruff check app tests e2e      # mistakes: unused imports, undefined names, ...
+
+uv run playwright install chromium   # once: download the browser for the browser tests
+uv run pytest e2e                    # browser tests
+```
+
+Neither touches your real `data/` folder.
+
+---
+
 ## Configuration
 
 | Environment variable | Default | Description |
 |---|---|---|
 | `STORAGE_SECRET` | `dev-secret-change-me` | Secret used to sign NiceGUI browser sessions. **Change this in production.** |
 | `MCP_API_KEY` | *(none)* | Bearer token required to connect to the [MCP server](#mcp-server-ai-agent-access) when it runs in SSE mode (Docker/VPS). Leave unset to run it unauthenticated; it then only accepts requests addressed to `localhost`, so remote clients can't connect. |
-| `GEMINI_API_KEY` | *(none)* | Google Gemini API key used for the "Identificar con foto" grocery feature. Get one at [aistudio.google.com](https://aistudio.google.com/). If unset, the photo button is disabled. |
+| `GEMINI_API_KEY` | *(none)* | Google Gemini API key used to identify grocery items from a photo and to guess the category of new items. Get one at [aistudio.google.com](https://aistudio.google.com/). If unset, the photo button is disabled. |
 | `GEMINI_MODEL` | `gemini-3-pro-preview` | Gemini model used to identify products from photos. |
 | `APP_HOST` | `0.0.0.0` | Network address the web app listens on when run without Docker. `0.0.0.0` accepts connections from other devices (e.g. your phone on the same Wi-Fi); `127.0.0.1` accepts only this machine, which is what you want [behind Caddy](#https-with-caddy-and-cloudflare). Docker ignores it. |
 | `APP_PORT` | `8080` | Port the web app listens on when run without Docker (locally with `uv run python -m app.main`, or as a [systemd service](#as-a-systemd-service-linux-no-docker)). Docker ignores it: the container always uses 8080 inside, and the host port (8090) is set in `docker-compose.yml`. |
 | `MCP_HOST` | `0.0.0.0` | Network address of the MCP server in SSE mode when run without Docker. Set `127.0.0.1` [behind Caddy](#https-with-caddy-and-cloudflare). Docker ignores it. |
+| `DATA_DIR` | `data/` in the project | Folder with the database and the photos, when run without Docker. Docker ignores it: the container always uses its `data/` volume. |
+| `BACKUP_DIR` | `data/backups` | Folder for the [nightly backups](#backups). With Docker, mount a folder and set it in `docker-compose.yml`. |
+| `BACKUP_KEEP` | `14` | How many nightly database copies to keep. |
+| `BACKUP_HOUR` | `3` | Local hour (0–23) of the nightly backup. |
+| `PUSH_CONTACT` | `mailto:hogar@example.com` | Your email (`mailto:you@example.com`), sent with each [notification](#notifications) so the push services can contact you about problems. |
+| `PUSH_REMINDER_HOUR` | `8` | Local hour (0–23) of the housekeeper's morning reminder. |
 | `MCP_PORT` | `8081` | Port of the [MCP server](#mcp-server-ai-agent-access) in SSE mode when run without Docker (the `household-app-mcp` systemd service). Must differ from `APP_PORT`. Docker ignores it: the host port (8091) is set in `docker-compose.yml`. |
 
 Set them in a `.env` file at the project root (copy `.env.example` to start). Both ways of running the app read it: Docker Compose passes the values into the container, and a local run loads the file at startup. A variable already set in your shell takes priority over `.env`.
@@ -314,6 +386,29 @@ MCP_API_KEY=some-long-random-string
 GEMINI_API_KEY=your-gemini-api-key
 APP_PORT=8085
 ```
+
+### Backups
+
+Every night (at `BACKUP_HOUR`, 3 a.m. by default) the app saves a backup in `BACKUP_DIR`:
+
+- `household-YYYY-MM-DD-HHMM.db`: a complete copy of the database, taken safely even while the app is in use. The newest 14 are kept (`BACKUP_KEEP`).
+- `photos/`: the task photos. New ones are added each night; photos deleted from the app stay in the backup.
+- `vapid_private.pem`: the key for [notifications](#notifications).
+
+If the server is off at that hour, the backup runs as soon as it starts again. To make one right now:
+
+```bash
+uv run python -m app.backup                           # without Docker
+docker compose exec household-app python -m app.backup  # with Docker
+```
+
+**Keep a copy somewhere else.** By default the backups are in `data/backups`, on the same disk as the data: that protects against mistakes and a damaged database, but not against losing the disk or the server. Point `BACKUP_DIR` to another disk or a NAS, or copy the folder off the server every night, for example to cloud storage with [rclone](https://rclone.org/) (`crontab -e` on the server):
+
+```
+30 3 * * * rclone copy /path/to/household-app/data/backups my-cloud:household-backups
+```
+
+**To restore** a backup: stop the app, copy the chosen `household-….db` over `data/household.db`, copy `photos/` back into `data/photos/` and `vapid_private.pem` back into `data/` (without it, phones must turn notifications on again), and start the app again. Do a test restore once (on another computer, or in a copy of the project folder) so you know it works before you need it.
 
 ### Timezone
 
@@ -556,14 +651,26 @@ SQLite file: `data/household.db`
 | `tasks` | Task definitions (name, frequency type, frequency config as JSON) |
 | `task_logs` | Immutable completion records (task, user, timestamp) |
 | `task_checks` | The [daily photo checks](#daily-photo-checks): day, kind (`photo` / `inspection`), task, photo, and the manager's rating and comment |
+| `check_draws` | The days whose checks have been drawn, so deleting checks never triggers a new draw |
+| `days_off` | The housekeeper's days off (no checks drawn) |
+| `push_subscriptions` | The phones that turned [notifications](#notifications) on, one row per phone |
+| `app_state` | Small values kept across restarts (the day of the last morning reminder) |
 | `grocery_items` | Item catalog with purchase counts for autocomplete sorting |
-| `active_shopping_items` | Current shopping list (pending and purchased entries) |
+| `active_shopping_list` | Current shopping list (pending and purchased entries), with an optional note per item |
 
 Completed tasks are **never deleted** from `task_logs` — the full history is always queryable. Tasks themselves use soft-delete (`is_active = false`) to preserve the log trail.
 
 Task photos are files in `data/photos/` (the database stores their paths), so back up the whole `data/` folder, not just `household.db`.
 
-New tables are created automatically on startup, and columns added in newer versions (such as `users.role`) are added to an existing database by `_add_missing_columns()` in `app/database.py`. Your data is kept.
+The tables are created, and kept up to date, by **migrations**: small numbered scripts in `app/migrations/versions/`, one per change to the tables. Every time the app starts it applies the ones the database doesn't have yet (the log shows a `Running upgrade …` line for each), so updating the app updates the database too and your data is kept. Databases from before migrations existed are brought up to date by the first one.
+
+When you change a model in `app/models.py`, add a migration for it and read what it generated (autogenerate is a first draft):
+
+```bash
+uv run alembic -c app/migrations/alembic.ini revision --autogenerate -m "add a note to shopping items"
+```
+
+`tests/test_migrations.py` fails if `models.py` and the migrations disagree, so a forgotten migration is caught by the tests.
 
 To reset the database (start fresh):
 

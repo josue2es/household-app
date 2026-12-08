@@ -7,30 +7,40 @@ Two sections per day (see check_service.py for the rules):
   - "Inspecciones": tasks the manager checks in person. They take a photo
     and rate it the same way. The housekeeper can't see these until rated.
 
-Admins see the same page read-only.
+Admins see the same page; they can't rate, but they can delete checks
+nobody has rated yet. Unrated checks are also deleted automatically
+PENDING_KEEP_DAYS after their day (see check_service.purge_stale_checks).
 """
 from datetime import date, timedelta
 from nicegui import ui, run
 
 from app import auth
 from app.database import get_db
-from app.models import ROLE_MANAGER, ROLE_LABELS, ROLE_HOUSEKEEPER, TaskCheck
+from app.live import LiveView
+from app.services.push_service import notify_new_rating
+from app.services.day_off_service import is_day_off
+from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_LABELS, ROLE_HOUSEKEEPER, TaskCheck
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, star_rating,
     format_day, local_time, show_error, show_success, section_title, pill, empty_state,
     refresh_nav,
 )
-from app.services.task_service import get_completion_on
+from app.services.photo_service import delete_photo
+from app.services.task_service import get_completion_on, tasks_fingerprint
 from app.services.check_service import (
     KIND_PHOTO,
     KIND_INSPECTION,
+    PENDING_KEEP_DAYS,
     local_today,
     get_checks,
     can_review,
     submit_photo,
     review_check,
+    delete_check,
+    purge_stale_checks,
     pending_review_days,
     average_rating,
+    checks_fingerprint,
 )
 
 HOUSEKEEPER = ROLE_LABELS[ROLE_HOUSEKEEPER].lower()
@@ -43,27 +53,41 @@ def render(user: dict, day: str | None = None):
     except ValueError:
         shown_day = today
     can_edit = user["role"] == ROLE_MANAGER
+    can_delete = user["role"] == ROLE_ADMIN
 
     with mobile_layout("Revisión", active_tab="review"):
         # Defined inside render(), not at module level: a module-level
         # refreshable would refresh the page of everyone who has it open.
         @ui.refreshable
         def content():
-            _build_page(shown_day, today, can_edit, refresh)
+            _build_page(shown_day, today, can_edit, can_delete, refresh)
 
         def refresh():
-            content.refresh()
+            live.refresh()
             refresh_nav()  # the "pending reviews" counter
 
+        def fingerprint():
+            with get_db() as db:
+                return (local_today(), checks_fingerprint(db, shown_day), tasks_fingerprint(db),
+                        pending_review_days(db, today))
+
         content()
+        # Changes by others (a new photo, a deleted review) are offered with an
+        # "Actualizar" button rather than redrawn, which could lose a comment
+        # being typed.
+        live = LiveView(fingerprint, content.refresh, ask_first=True)
 
 
-def _build_page(day: date, today: date, can_edit: bool, refresh):
+def _build_page(day: date, today: date, can_edit: bool, can_delete: bool, refresh):
     """The page's content. `refresh()` rebuilds it in place after a change."""
+    # Normally done by the hourly timer in main.py; here too, so this page
+    # never shows a check that is past its time.
+    purge_stale_checks(today)
     with get_db() as db:
         photo_checks = [_check_data(db, c, today) for c in get_checks(db, day, KIND_PHOTO)]
         inspections = [_check_data(db, c, today) for c in get_checks(db, day, KIND_INSPECTION)]
         earlier_pending = pending_review_days(db, today) if day == today else []
+        day_off = is_day_off(db, day)
         avg, count = average_rating(db, today - timedelta(days=29))
 
     _day_navigator(day, today)
@@ -79,6 +103,9 @@ def _build_page(day: date, today: date, can_edit: bool, refresh):
                         format_day(d),
                         on_click=lambda d=d: ui.navigate.to(f"/review?day={d}"),
                     ).props("clickable color=amber-2 text-color=amber-10")
+            ui.label(
+                f"Las que no se evalúen se borran solas a los {PENDING_KEEP_DAYS} días."
+            ).classes("text-xs text-amber-900")
 
     if count:
         with ui.row().classes("w-full items-center gap-2 px-1"):
@@ -88,18 +115,21 @@ def _build_page(day: date, today: date, can_edit: bool, refresh):
             ui.label(f"({count})").classes("text-xs text-muted")
 
     if not photo_checks and not inspections:
-        empty_state(
-            "event_busy",
-            "No hay revisiones este día",
-            f"Las tareas a revisar se sortean cuando la {HOUSEKEEPER} abre la app.",
-        )
+        if day_off:
+            empty_state("beach_access", "Día libre", f"No se sortean revisiones el día libre de la {HOUSEKEEPER}.")
+            return
+        if day < today - timedelta(days=PENDING_KEEP_DAYS):
+            hint = f"Las revisiones sin evaluar se borran a los {PENDING_KEEP_DAYS} días."
+        else:
+            hint = f"Las tareas a revisar se sortean cuando la {HOUSEKEEPER} abre la app."
+        empty_state("event_busy", "No hay revisiones este día", hint)
         return
 
     section_title(f"Fotos de la {HOUSEKEEPER}")
     if not photo_checks:
         ui.label("No había tareas para foto este día.").classes("text-sm text-muted px-1")
     for check in photo_checks:
-        _render_check_card(check, can_edit, refresh)
+        _render_check_card(check, can_edit, can_delete, refresh)
 
     section_title("Inspecciones")
     if can_edit:
@@ -109,7 +139,7 @@ def _build_page(day: date, today: date, can_edit: bool, refresh):
     if not inspections:
         ui.label("No había más tareas para inspeccionar este día.").classes("text-sm text-muted px-1")
     for check in inspections:
-        _render_check_card(check, can_edit, refresh)
+        _render_check_card(check, can_edit, can_delete, refresh)
 
 
 def _check_data(db, check: TaskCheck, today: date) -> dict:
@@ -155,7 +185,7 @@ def _day_navigator(day: date, today: date):
                 next_button.disable()
 
 
-def _render_check_card(check: dict, can_edit: bool, refresh):
+def _render_check_card(check: dict, can_edit: bool, can_delete: bool, refresh):
     with ui.card().classes("w-full p-4 gap-3"):
         with ui.row().classes("w-full items-start gap-2 no-wrap"):
             with ui.column().classes("gap-0 flex-1 min-w-0"):
@@ -164,6 +194,13 @@ def _render_check_card(check: dict, can_edit: bool, refresh):
                     ui.label(check["description"]).classes("text-xs text-muted")
             if check["rating"] is None:
                 pill("Sin evaluar")
+                if can_delete:
+                    ui.button(
+                        icon="delete_outline",
+                        on_click=lambda: _confirm_delete(check, refresh),
+                    ).props("flat round dense color=grey-7 aria-label='Eliminar revisión'").classes(
+                        "-mt-1 -mr-2"
+                    )
             else:
                 pill("Evaluada", "success", icon="check")
 
@@ -203,6 +240,40 @@ def _render_check_card(check: dict, can_edit: bool, refresh):
                 camera_button("Tomar foto de inspección", on_photo).classes("w-full")
 
         _render_review(check, can_edit, refresh)
+
+
+def _confirm_delete(check: dict, refresh):
+    """Ask before deleting an unrated check: its photo is deleted too, for good."""
+    what = "inspección" if check["kind"] == KIND_INSPECTION else "revisión"
+    with ui.dialog() as dialog, ui.card().classes("w-80 p-5 gap-3"):
+        ui.label(f"¿Eliminar esta {what}?").classes("text-base font-semibold")
+        details = f"«{check['name']}» deja de estar pendiente"
+        details += " y se borra su foto." if check["photo_url"] else "."
+        if check["done_by"]:
+            details += " La tarea sigue marcada como hecha."
+        ui.label(details + " No se puede deshacer.").classes("text-sm text-muted")
+        with ui.row().classes("w-full gap-2 mt-1"):
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props(
+                "outline color=grey-7"
+            )
+
+            def confirm():
+                dialog.close()
+                if not _is_admin():
+                    return
+                try:
+                    with get_db() as db:
+                        photo_path = delete_check(db, check["id"])
+                except ValueError as e:
+                    show_error(str(e))
+                    refresh()
+                    return
+                delete_photo(photo_path)
+                ui.notify(f"{what.capitalize()} eliminada", type="info", position="top")
+                refresh()
+
+            ui.button("Eliminar", on_click=confirm).classes("flex-1").props("color=negative")
+    dialog.open()
 
 
 def _photo_placeholder(text: str):
@@ -260,10 +331,20 @@ def _review_form(check: dict, refresh):
             return
         show_success("Evaluación guardada")
         refresh()
+        notify_new_rating(check["name"], int(rating.value), (comment.value or "").strip())
 
     ui.button("Guardar evaluación", icon="save", on_click=save).classes("w-full").props(
         "color=primary"
     )
+
+
+def _is_admin() -> bool:
+    """Whether the acting user is (still) an admin; sends anyone else to the login page."""
+    user = auth.current_user()
+    if user is None or user["role"] != ROLE_ADMIN:
+        ui.navigate.to("/login")
+        return False
+    return True
 
 
 def _manager_id() -> int | None:

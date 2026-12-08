@@ -14,6 +14,7 @@ from typing import Callable
 
 from nicegui import app, context, ui
 from app import auth
+from app.live import LiveView
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_LABELS
 from app.services.task_service import LOCAL_TZ
@@ -54,7 +55,7 @@ MONTH_NAMES = ["ene", "feb", "mar", "abr", "may", "jun",
 
 
 @contextmanager
-def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = ""):
+def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = "", back: str | None = None):
     """
     Context manager that renders the standard mobile shell.
 
@@ -65,6 +66,7 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = ""):
     active_tab: a key of NAV_ITEMS — highlights the corresponding nav item.
     The nav shows the tabs of the logged-in user's role (NAV_BY_ROLE).
     subtitle: optional small line under the title (e.g. today's date).
+    back: optional page that a ← button before the title goes back to.
     """
     user = auth.current_user() or {}
     role = user.get("role", ROLE_HOUSEKEEPER)
@@ -73,10 +75,15 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = ""):
 
     # --- Top bar: page title, and the user's avatar with the account menu ---
     with ui.header().classes("hogar-header items-center justify-between px-4 no-wrap"):
-        with ui.column().classes("gap-0 min-w-0"):
-            ui.label(title).classes("text-xl font-bold leading-tight truncate")
-            if subtitle:
-                ui.label(subtitle).classes("text-xs text-muted")
+        with ui.row().classes("items-center gap-1 no-wrap min-w-0"):
+            if back:
+                ui.button(icon="arrow_back", on_click=lambda: ui.navigate.to(back)).props(
+                    "flat round dense color=grey-9 aria-label='Volver'"
+                ).classes("-ml-2")
+            with ui.column().classes("gap-0 min-w-0"):
+                ui.label(title).classes("text-xl font-bold leading-tight truncate")
+                if subtitle:
+                    ui.label(subtitle).classes("text-xs text-muted")
         _account_menu(user)
 
     # --- Body ---
@@ -94,7 +101,9 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = ""):
                     _nav_button(icon, label, target, key == active_tab, badges.get(key, 0))
 
         nav()
-    app.storage.client["refresh_nav"] = nav.refresh
+        # The counters follow what others do (a new photo to review, a new rating)
+        nav_live = LiveView(lambda: _nav_badges(role), nav.refresh)
+    app.storage.client["refresh_nav"] = nav_live.refresh
 
 
 def refresh_nav():
@@ -118,9 +127,133 @@ def _account_menu(user: dict):
                 ui.label(name).classes("font-semibold")
                 ui.label(ROLE_LABELS.get(user.get("role"), "")).classes("text-xs text-muted")
             ui.separator()
+            if user.get("id"):
+                _notifications_item(user["id"])
+                ui.separator()
+            if user.get("role") in (ROLE_ADMIN, ROLE_MANAGER):
+                _menu_link("insights", "Estadísticas", "/stats")
+                _menu_link("checklist", "Todas las tareas", "/tasks/all")
+                _menu_link("beach_access", "Días libres", "/days-off")
+                ui.separator()
             with ui.menu_item(on_click=_handle_logout).classes("gap-3 text-negative"):
                 ui.icon("logout", size="20px")
                 ui.label("Cerrar sesión")
+
+
+# Runs in the phone at the moment of the tap (iPhones only ask for permission
+# then): asks permission, subscribes this phone (or unsubscribes it, if it was
+# on) and sends the result to _handle_notifications.
+PUSH_TOGGLE_JS = """
+async () => {
+  const fail = (error) => emit({error});
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+              (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return fail(ios ? 'ios-not-installed' : 'unsupported');
+  }
+  try {
+    if (window.__hogarPushOn) {  // it's on: turn it off
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        await subscription.unsubscribe();
+        return emit({off: subscription.endpoint});
+      }
+    }
+    // Asking must be the first thing after the tap: Safari refuses it later
+    if ((await Notification.requestPermission()) !== 'granted') return fail('denied');
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      const key = window.__hogarPushKey;
+      const raw = atob(key.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - key.length % 4) % 4));
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)),
+      });
+    }
+    emit({subscription: subscription.toJSON(), userAgent: navigator.userAgent});
+  } catch (e) {
+    fail(String((e && e.message) || e));
+  }
+}
+"""
+
+# This phone's subscription address, or null (asked on every page load).
+PUSH_ENDPOINT_JS = """
+return await (async () => {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+  const registration = await navigator.serviceWorker.getRegistration();
+  const subscription = registration && await registration.pushManager.getSubscription();
+  return subscription ? subscription.endpoint : null;
+})();
+"""
+
+PUSH_ERRORS = {
+    "ios-not-installed": "En iPhone, primero instala la app: Compartir → «Agregar a inicio», y ábrela desde ahí",
+    "unsupported": "Este navegador no puede recibir notificaciones",
+    "denied": "Las notificaciones están bloqueadas. Permítelas en los ajustes del navegador para este sitio",
+}
+
+
+def _notifications_item(user_id: int):
+    """'Activar notificaciones' / 'Notificaciones: activadas' for this phone (see push_service)."""
+    from app.services import push_service
+
+    item = ui.menu_item().classes("gap-3")
+    with item:
+        icon = ui.icon("notifications_none", size="20px").classes("text-muted")
+        label = ui.label("Activar notificaciones")
+
+    def show(on: bool):
+        icon.set_name("notifications_active" if on else "notifications_none")
+        label.set_text("Notificaciones: activadas" if on else "Activar notificaciones")
+        ui.run_javascript(f"window.__hogarPushOn = {'true' if on else 'false'}")
+
+    def handle(e):
+        result = e.args if isinstance(e.args, dict) else {}
+        if result.get("error"):
+            error = result["error"]
+            show_error(PUSH_ERRORS.get(error, f"No se pudieron activar las notificaciones ({error})"))
+            return
+        with get_db() as db:
+            if result.get("off"):
+                push_service.remove_subscription(db, result["off"])
+            elif result.get("subscription"):
+                try:
+                    push_service.save_subscription(db, user_id, result["subscription"],
+                                                   result.get("userAgent", ""))
+                except ValueError as err:
+                    show_error(str(err))
+                    return
+        if result.get("off"):
+            show(False)
+            ui.notify("Notificaciones desactivadas en este teléfono", type="info", position="top")
+        else:
+            show(True)
+            ui.notify("Notificaciones activadas", type="positive", position="top")
+            push_service.notify([user_id], "Notificaciones activadas", "Así te avisará Hogar.", "/")
+
+    item.on("click", handle, js_handler=PUSH_TOGGLE_JS)
+
+    async def check():
+        ui.run_javascript(f"window.__hogarPushKey = '{push_service.public_key()}'")
+        try:
+            endpoint = await ui.run_javascript(PUSH_ENDPOINT_JS, timeout=5)
+        except TimeoutError:
+            return
+        if endpoint:
+            with get_db() as db:
+                show(push_service.is_subscribed(db, user_id, endpoint))
+
+    ui.timer(0, check, once=True)
+
+
+def _menu_link(icon: str, label: str, target: str):
+    """An item of the account menu that opens a page."""
+    with ui.menu_item(on_click=lambda: ui.navigate.to(target)).classes("gap-3"):
+        ui.icon(icon, size="20px").classes("text-muted")
+        ui.label(label)
 
 
 def _nav_badges(role: str) -> dict[str, int]:
@@ -166,11 +299,13 @@ def show_success(msg: str):
     ui.notify(msg, type="positive", position="top")
 
 
-def undo_snackbar(message: str, on_undo: Callable[[], None], seconds: float = 6) -> None:
+def undo_snackbar(message: str, on_undo: Callable[[], None], seconds: float = 6,
+                  action: str = "Deshacer") -> None:
     """
     A dark bar above the bottom nav with a "Deshacer" button, shown for a few
     seconds after an action that's easy to do by mistake (completing a task,
     marking an item as bought). A new one replaces the previous one.
+    `action` changes the button's label (e.g. "Cambiar").
 
     It's added to the page layout, not to the current container, so it
     survives the page content being refreshed.
@@ -187,7 +322,7 @@ def undo_snackbar(message: str, on_undo: Callable[[], None], seconds: float = 6)
                 bar.delete()
                 on_undo()
 
-            ui.button("Deshacer", on_click=undo).props("flat dense color=amber-4 padding='6px 12px'")
+            ui.button(action, on_click=undo).props("flat dense color=amber-4 padding='6px 12px'")
 
         def hide():
             if not bar.is_deleted:

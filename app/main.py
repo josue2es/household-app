@@ -9,20 +9,24 @@ APP_PORT in .env).
 """
 import logging
 import os
+from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi.responses import FileResponse, Response
-from nicegui import ui, app as nicegui_app
+from nicegui import ui, run, app as nicegui_app
 
 from app.database import get_db, init_db
 from app import auth, pwa, theme
+from app.backup import nightly_backup
+from app.services import push_service
+from app.services.task_service import LOCAL_TZ
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, TaskCheck
-from app.services.check_service import KIND_PHOTO
+from app.services.check_service import KIND_PHOTO, purge_stale_checks
 from app.services.photo_service import photo_file
 from app.pages import (
     login_page, tasks_page, add_task_page, groceries_page,
-    review_page, feedback_page, users_page,
+    review_page, feedback_page, users_page, manage_tasks_page, days_off_page, stats_page,
 )
 
 
@@ -75,9 +79,36 @@ def tasks():
 
 
 @ui.page("/tasks/new")
-def new_task():
+def new_task(back: str | None = None):
     if _page_user(ROLE_ADMIN, ROLE_MANAGER):
-        add_task_page.render()
+        add_task_page.render(back=back)
+
+
+@ui.page("/tasks/all")
+def all_tasks():
+    user = _page_user(ROLE_ADMIN, ROLE_MANAGER)
+    if user:
+        manage_tasks_page.render(user)
+
+
+@ui.page("/tasks/{task_id}/edit")
+def edit_task(task_id: int):
+    if _page_user(ROLE_ADMIN, ROLE_MANAGER):
+        add_task_page.render(task_id=task_id)
+
+
+@ui.page("/stats")
+def stats():
+    user = _page_user(ROLE_ADMIN, ROLE_MANAGER)
+    if user:
+        stats_page.render(user)
+
+
+@ui.page("/days-off")
+def days_off():
+    user = _page_user(ROLE_ADMIN, ROLE_MANAGER)
+    if user:
+        days_off_page.render(user)
 
 
 @ui.page("/groceries")
@@ -144,10 +175,35 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 # Libraries keep the default level (warnings and errors only).
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("household").setLevel(logging.INFO)
+# One line per database migration applied at startup ("Running upgrade 0001 -> 0002"),
+# without Alembic's other start-up chatter.
+migration_log = logging.getLogger("alembic.runtime.migration")
+migration_log.setLevel(logging.INFO)
+migration_log.addFilter(lambda record: record.getMessage().startswith("Running upgrade"))
 
-init_db()  # Create tables if missing
+init_db()  # Create the tables, or apply new migrations (app/migrations/)
 pwa.setup()  # Installable app: manifest, service worker, install banner
 theme.setup()  # Colors, font, rounded cards and buttons (app/theme.py)
+
+# Delete the checks nobody rated in time, with their photos: once at start-up,
+# then every hour (see PENDING_KEEP_DAYS in app/services/check_service.py).
+nicegui_app.timer(3600, lambda: run.io_bound(purge_stale_checks))
+
+# Nightly backup of the database and photos (see app/backup.py): checked every
+# hour, so a server that was off at BACKUP_HOUR catches up when it starts.
+nicegui_app.timer(3600, lambda: run.io_bound(nightly_backup))
+
+
+def morning_reminder() -> None:
+    """The housekeepers' morning notification (see app/services/push_service.py)."""
+    try:
+        push_service.morning_reminder(datetime.now(LOCAL_TZ))
+    except Exception:
+        logging.getLogger("household.push").exception("Morning reminder failed")
+
+
+# Checked every 5 minutes; it goes out once a day after PUSH_REMINDER_HOUR.
+nicegui_app.timer(300, lambda: run.io_bound(morning_reminder))
 
 # `storage_secret` is required for app.storage.user. In production set via env var.
 STORAGE_SECRET = os.environ.get("STORAGE_SECRET", "dev-secret-change-me")
@@ -164,6 +220,7 @@ ui.run(
     port=APP_PORT,
     title="Household",
     favicon="🏠",
+    language="es",  # Quasar's own texts (calendar months, ...) and <html lang>
     storage_secret=STORAGE_SECRET,
     show=False,  # don't auto-open browser; mobile testing wants a URL
     reload=False,  # set True for dev auto-reload (slower in containers)

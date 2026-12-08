@@ -4,6 +4,7 @@ Groceries page — Module 2.
 Smart-add input (autocomplete from catalog) + checklist of pending items.
 Category is only asked when adding a brand-new item not already in the catalog.
 """
+import json
 import logging
 import os
 import secrets
@@ -11,6 +12,7 @@ import secrets
 from nicegui import ui
 from app import auth
 from app.database import get_db
+from app.live import LiveView
 from app.models import ROLE_ADMIN
 from app.ui_helpers import mobile_layout, show_success, show_error, empty_state, undo_snackbar
 from app.services.grocery_service import (
@@ -21,8 +23,17 @@ from app.services.grocery_service import (
     mark_as_purchased,
     undo_purchase,
     remove_from_active_list,
+    list_fingerprint,
+    set_note,
+    share_text,
+    usual_items_not_on_list,
+    NOTE_MAX_LENGTH,
+    set_item_category,
+    split_spoken_list,
 )
 from app.services.vision_service import (
+    category_guessing_available,
+    guess_categories,
     identify_grocery_from_photo,
     VisionError,
     VisionUnrecognized,
@@ -58,15 +69,25 @@ def render():
         # refreshable would refresh the page of everyone who has it open.
         @ui.refreshable
         def shopping_list():
-            _render_active_list(catalog, shopping_list.refresh)
+            _render_active_list(catalog, refresh)
 
-        def after_add():
-            _load_catalog(catalog, name_input)
+        def redraw():
+            _load_catalog(catalog, name_input)  # someone may have added a new item
             shopping_list.refresh()
 
-        name_input = _render_smart_add(catalog, after_add, user.get("role") == ROLE_ADMIN)
+        def refresh():
+            live.refresh()
+
+        name_input = _render_smart_add(catalog, refresh, user.get("role") == ROLE_ADMIN)
         _load_catalog(catalog, name_input)
         shopping_list()
+        # Items added or bought on other phones show up on their own
+        live = LiveView(_fingerprint, redraw)
+
+
+def _fingerprint() -> tuple:
+    with get_db() as db:
+        return list_fingerprint(db)
 
 
 def _load_catalog(catalog: dict, name_input):
@@ -88,9 +109,10 @@ def _render_smart_add(catalog: dict, on_added, is_admin: bool):
                 .classes("flex-1")
                 .props("outlined dense clearable")
             )
+            _render_voice_button(name_input, catalog, on_added)
             photo_ready = _render_photo_identify(name_input, catalog, on_added)
 
-            def add_item():
+            async def add_item():
                 raw = (name_input.value or "").strip()
                 if not raw:
                     show_error("Escribe o selecciona un artículo primero")
@@ -107,9 +129,18 @@ def _render_smart_add(catalog: dict, on_added, is_admin: bool):
                 if raw.lower() in catalog["categories"]:
                     # Existing catalog item — category already stored in DB, no need to ask.
                     _do_add(raw, None, user_id, name_input, on_added)
-                else:
-                    # Brand-new item — ask for category before saving.
-                    _show_category_dialog(raw, user_id, name_input, on_added)
+                    return
+                # Brand-new item: Gemini guesses its category (with a "Cambiar"
+                # button); without Gemini, or if it fails, the person picks one.
+                name = raw[0].upper() + raw[1:]
+                guesses = await _guess_categories([name])
+                if guesses is None:
+                    _show_category_dialog(name, user_id, name_input, on_added)
+                    return
+                category = guesses[name]
+                _do_add(name, category, user_id, name_input, on_added, quiet=True)
+                undo_snackbar(f"«{name}» agregado en {category}",
+                              lambda: _change_category(name, on_added), seconds=8, action="Cambiar")
 
             ui.button(icon="add", on_click=add_item).props(
                 "round color=primary aria-label='Agregar a la lista'"
@@ -127,6 +158,106 @@ def _render_smart_add(catalog: dict, on_added, is_admin: bool):
                 "text-xs text-muted px-1"
             )
     return name_input
+
+
+# Listens once in the browser's own speech recognition (Chrome, Safari...) and
+# returns {"text": ...} or {"error": ...}. Needs HTTPS (or localhost).
+LISTEN_JS = """
+return await new Promise((resolve) => {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) { resolve({error: 'unsupported'}); return; }
+  const recognition = new Recognition();
+  recognition.lang = 'es-MX';
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+  let done = false;
+  const finish = (value) => { if (!done) { done = true; resolve(value); } };
+  recognition.onresult = (e) => finish({text: e.results[0][0].transcript});
+  recognition.onerror = (e) => finish({error: e.error});
+  recognition.onend = () => finish({error: 'no-speech'});
+  recognition.start();
+});
+"""
+
+VOICE_ERRORS = {
+    "not-allowed": "Permite el micrófono para dictar (la app debe abrirse con https)",
+    "service-not-allowed": "Permite el micrófono para dictar (la app debe abrirse con https)",
+    "no-speech": "No se escuchó nada. Toca 🎤 e intenta de nuevo",
+    "audio-capture": "No se encontró un micrófono",
+    "network": "El dictado necesita internet",
+}
+
+
+def _render_voice_button(name_input, catalog: dict, on_added):
+    """A 🎤 inside the add field, on phones and browsers that can recognize speech."""
+    async def listen():
+        progress = ui.notification("Escuchando… di los artículos, por ejemplo «leche, huevos y tortillas»",
+                                   spinner=True, timeout=None)
+        try:
+            result = await ui.run_javascript(LISTEN_JS, timeout=30)
+        except TimeoutError:
+            result = {"error": "no-speech"}
+        finally:
+            progress.dismiss()
+        if not isinstance(result, dict) or result.get("error"):
+            error = result.get("error") if isinstance(result, dict) else "?"
+            show_error(VOICE_ERRORS.get(error, f"No se pudo usar el micrófono ({error})"))
+            return
+        names = split_spoken_list(result.get("text", ""))
+        if not names:
+            show_error("No se entendió ningún artículo. Intenta de nuevo")
+            return
+        await _add_spoken(names, catalog, on_added)
+
+    with name_input.add_slot("append"):
+        mic = ui.button(icon="mic", on_click=listen).props(
+            "flat round dense color=primary aria-label='Dictar artículos'"
+        )
+    mic.set_visibility(False)
+
+    async def show_if_supported():
+        supported = await ui.run_javascript("!!(window.SpeechRecognition || window.webkitSpeechRecognition)")
+        mic.set_visibility(bool(supported))
+
+    ui.timer(0, show_if_supported, once=True)
+
+
+async def _add_spoken(names: list[str], catalog: dict, refresh):
+    """Add what was dictated: catalog items as they are, new ones in Gemini's category (or Otros)."""
+    user_id = auth.current_user_id()
+    if user_id is None:
+        ui.navigate.to("/login")
+        return
+    new = [n for n in names if n.lower() not in catalog["categories"]]
+    guesses = (await _guess_categories(new)) if new else {}
+    added, added_ids = [], []
+    with get_db() as db:
+        for name in names:
+            already = name.lower() in catalog["on_list"]
+            entry = add_to_active_list(db, item_name=name, user_id=user_id,
+                                       category=(guesses or {}).get(name, "Otros"))
+            if not already:
+                added.append(entry.item.name)
+                added_ids.append(entry.id)
+    refresh()
+    if not added:
+        ui.notify("Ya estaba todo en la lista", type="info", position="top")
+        return
+
+    def take_back():
+        with get_db() as db:
+            for entry_id in added_ids:
+                remove_from_active_list(db, entry_id)
+        refresh()
+
+    message = "Agregado: " + _join_names(added)
+    if new and guesses is None:
+        message += " (lo nuevo quedó en Otros: cámbialo con ⋮)"
+    undo_snackbar(message, take_back, seconds=8)
+
+
+def _join_names(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " y " + names[-1]
 
 
 def _render_photo_identify(name_input, catalog: dict, on_added) -> bool:
@@ -253,7 +384,7 @@ def _notify_problem(message: str, caption: str, type: str = "negative"):
               timeout=0, actions=[{"label": "Cerrar", "color": "white"}])
 
 
-def _do_add(item_name: str, category: str | None, user_id: int, name_input, on_added):
+def _do_add(item_name: str, category: str | None, user_id: int, name_input, on_added, quiet: bool = False):
     """Persist the item and refresh. Category is ignored for existing catalog items."""
     try:
         with get_db() as db:
@@ -263,7 +394,8 @@ def _do_add(item_name: str, category: str | None, user_id: int, name_input, on_a
                 user_id=user_id,
                 category=category or "Otros",
             )
-        show_success(f"«{item_name}» agregado")
+        if not quiet:
+            show_success(f"«{item_name}» agregado")
         name_input.set_value("")
         on_added()
     except ValueError as e:
@@ -272,18 +404,52 @@ def _do_add(item_name: str, category: str | None, user_id: int, name_input, on_a
 
 def _show_category_dialog(item_name: str, user_id: int, name_input, on_added):
     """
-    Modal that appears only when the user is adding an item not yet in the
-    catalog. Tapping a category adds the item right away.
+    Modal that appears when the user adds an item not yet in the catalog
+    (and Gemini can't guess its category). Tapping a category adds it.
     """
+    _pick_category(
+        "Artículo nuevo", f"«{item_name}» no está en el catálogo. ¿A qué categoría pertenece?",
+        lambda category: _do_add(item_name, category, user_id, name_input, on_added),
+    )
+
+
+def _change_category(item_name: str, refresh):
+    """The ⋮ menu's "Cambiar categoría" (and "Cambiar" after Gemini guessed one)."""
+    def move(category: str):
+        try:
+            with get_db() as db:
+                set_item_category(db, item_name, category)
+        except ValueError as e:
+            show_error(str(e))
+            return
+        ui.notify(f"«{item_name}» ahora está en {category}", type="positive", position="top")
+        refresh()
+
+    _pick_category("Cambiar categoría", f"¿En qué categoría va «{item_name}»?", move)
+
+
+async def _guess_categories(names: list[str]) -> dict[str, str] | None:
+    """Gemini's categories for new items, or None (not configured, or it failed: logged)."""
+    if not category_guessing_available():
+        return None
+    progress = ui.notification("Buscando la categoría…", spinner=True, timeout=None)
+    try:
+        return await guess_categories(names, ref=secrets.token_hex(3))
+    except VisionError:
+        return None
+    finally:
+        progress.dismiss()
+
+
+def _pick_category(title: str, message: str, on_pick):
+    """A grid of the categories; tapping one calls on_pick(category)."""
     with ui.dialog() as dialog, ui.card().classes("w-80 p-5 gap-3"):
-        ui.label("Artículo nuevo").classes("text-base font-semibold")
-        ui.label(
-            f"«{item_name}» no está en el catálogo. ¿A qué categoría pertenece?"
-        ).classes("text-sm text-muted")
+        ui.label(title).classes("text-base font-semibold")
+        ui.label(message).classes("text-sm text-muted")
 
         def choose(category: str):
             dialog.close()
-            _do_add(item_name, category, user_id, name_input, on_added)
+            on_pick(category)
 
         with ui.element("div").classes("grid grid-cols-2 gap-2 w-full"):
             for category in CATEGORIES:
@@ -360,27 +526,32 @@ def _category_order(category: str) -> tuple[int, str]:
 
 
 def _render_active_list(catalog: dict, refresh):
-    """Pending items grouped by category, one card per category."""
+    """Suggestions, then the pending items grouped by category, one card per category."""
     with get_db() as db:
         active = get_active_list(db)
         active_data = [
-            (entry.id, entry.item.name, entry.item.category, entry.added_by.name, entry.added_by_user_id)
+            (entry.id, entry.item.name, entry.item.category, entry.added_by.name, entry.added_by_user_id,
+             entry.note)
             for entry in active
         ]
-    catalog["on_list"] = {name.lower() for _, name, _, _, _ in active_data}
+        usual = [item.name for item in usual_items_not_on_list(db)]
+    catalog["on_list"] = {row[1].lower() for row in active_data}
+
+    if usual:
+        _render_suggestions(usual, refresh)
 
     if not active_data:
         empty_state("shopping_basket", "Tu lista está vacía", "Agrega un artículo arriba para comenzar")
         return
 
     count = len(active_data)
-    ui.label(f"{count} artículo{'s' if count != 1 else ''} por comprar").classes(
-        "text-sm text-muted px-1 mt-1"
-    )
+    with ui.row().classes("w-full items-center justify-between no-wrap px-1 mt-1"):
+        ui.label(f"{count} artículo{'s' if count != 1 else ''} por comprar").classes("text-sm text-muted")
+        ui.button("Compartir", icon="share", on_click=_share).props("flat dense color=primary")
 
     by_cat: dict[str, list] = {}
-    for entry_id, name, category, added_by, added_by_id in active_data:
-        by_cat.setdefault(category, []).append((entry_id, name, added_by, added_by_id))
+    for entry_id, name, category, added_by, added_by_id, note in active_data:
+        by_cat.setdefault(category, []).append((entry_id, name, added_by, added_by_id, note))
 
     for category in sorted(by_cat.keys(), key=_category_order):
         with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
@@ -388,11 +559,52 @@ def _render_active_list(catalog: dict, refresh):
                 ui.icon(CATEGORY_ICONS.get(category, "category"), size="18px").classes("text-primary")
                 ui.label(category).classes("text-sm font-semibold flex-1")
                 ui.label(str(len(by_cat[category]))).classes("text-xs text-muted")
-            for entry_id, name, added_by, added_by_id in by_cat[category]:
-                _render_grocery_row(entry_id, name, added_by, added_by_id, refresh)
+            for entry_id, name, added_by, added_by_id, note in by_cat[category]:
+                _render_grocery_row(entry_id, name, added_by, added_by_id, note, refresh)
 
 
-def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: int, refresh):
+def _render_suggestions(names: list[str], refresh):
+    """The usual items that aren't on the list: one tap adds them."""
+    ui.label("Lo de siempre").classes("text-xs font-semibold text-muted px-1 -mb-1")
+    with ui.element("div").classes("hogar-chip-scroll"):
+        for name in names:
+            ui.chip(name, icon="add", on_click=lambda n=name: _quick_add(n, refresh)).props(
+                "clickable outline color=primary"
+            )
+
+
+def _quick_add(name: str, refresh):
+    user_id = auth.current_user_id()
+    if user_id is None:
+        ui.navigate.to("/login")
+        return
+    with get_db() as db:
+        entry_id = add_to_active_list(db, item_name=name, user_id=user_id).id
+    refresh()
+
+    def take_back():
+        with get_db() as db:
+            remove_from_active_list(db, entry_id)
+        refresh()
+
+    undo_snackbar(f"«{name}» agregado", take_back)
+
+
+def _share():
+    """Send the list with the phone's share sheet, or WhatsApp where there's none (computers)."""
+    with get_db() as db:
+        text = share_text(db, CATEGORIES)
+    ui.run_javascript(f"""
+        const text = {json.dumps(text)};
+        if (navigator.share) {{
+            navigator.share({{text}}).catch(() => {{}});
+        }} else {{
+            window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+        }}
+    """)
+
+
+def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: int, note: str | None, refresh):
     """One item: tap the circle or the name to mark it as bought."""
     with ui.element("div").classes("hogar-row"):
         ui.button(
@@ -404,14 +616,49 @@ def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: in
             "click", lambda: _on_purchased(entry_id, name, refresh)
         ):
             ui.label(name).classes("font-medium")
+            if note:
+                ui.label(note).classes("text-sm text-primary font-medium")
             ui.label(f"agregado por {added_by}").classes("text-xs text-muted")
 
-        with ui.button(icon="more_vert").props("flat round dense color=grey-7"):
+        with ui.button(icon="more_vert").props("flat round dense color=grey-7 aria-label='Opciones'"):
             with ui.menu():
                 ui.menu_item(
-                    "Quitar de la lista (no se compró)",
-                    on_click=lambda: _on_removed(entry_id, name, added_by_id, refresh),
+                    "Cambiar nota" if note else "Agregar nota (cantidad, marca…)",
+                    on_click=lambda: _note_dialog(entry_id, name, note, refresh),
                 ).props("dense")
+                ui.menu_item(
+                    "Cambiar categoría", on_click=lambda: _change_category(name, refresh),
+                ).props("dense")
+                ui.menu_item(
+                    "Quitar de la lista (no se compró)",
+                    on_click=lambda: _on_removed(entry_id, name, added_by_id, note, refresh),
+                ).props("dense")
+
+
+def _note_dialog(entry_id: int, name: str, note: str | None, refresh):
+    with ui.dialog() as dialog, ui.card().classes("w-80 p-5 gap-3"):
+        ui.label(f"Nota para «{name}»").classes("text-base font-semibold")
+        field = (
+            ui.input(value=note or "", placeholder="Ej.: 2 L, sin lactosa")
+            .classes("w-full")
+            .props(f"outlined autofocus maxlength={NOTE_MAX_LENGTH} counter")
+        )
+
+        def save():
+            try:
+                with get_db() as db:
+                    set_note(db, entry_id, field.value or "")
+            except ValueError as e:
+                show_error(str(e))
+                return
+            dialog.close()
+            refresh()
+
+        field.on("keydown.enter", save)
+        with ui.row().classes("w-full gap-2 mt-1"):
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=grey-7")
+            ui.button("Guardar", on_click=save).classes("flex-1").props("color=primary")
+    dialog.open()
 
 
 def _on_purchased(entry_id: int, name: str, refresh):
@@ -427,7 +674,7 @@ def _undo_purchase(entry_id: int, refresh):
     refresh()
 
 
-def _on_removed(entry_id: int, name: str, added_by_id: int, refresh):
+def _on_removed(entry_id: int, name: str, added_by_id: int, note: str | None, refresh):
     with get_db() as db:
         remove_from_active_list(db, entry_id)
     refresh()
@@ -435,7 +682,9 @@ def _on_removed(entry_id: int, name: str, added_by_id: int, refresh):
     def put_back():
         # Re-adding by name finds the catalog item, so its category is kept.
         with get_db() as db:
-            add_to_active_list(db, item_name=name, user_id=added_by_id)
+            entry = add_to_active_list(db, item_name=name, user_id=added_by_id)
+            if note:
+                set_note(db, entry.id, note)
         refresh()
 
     undo_snackbar(f"«{name}» quitado de la lista", put_back)
