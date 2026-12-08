@@ -11,6 +11,7 @@ import secrets
 from nicegui import ui
 from app import auth
 from app.database import get_db
+from app.live import LiveView
 from app.models import ROLE_ADMIN
 from app.ui_helpers import mobile_layout, show_success, show_error, empty_state, undo_snackbar
 from app.services.grocery_service import (
@@ -21,6 +22,7 @@ from app.services.grocery_service import (
     mark_as_purchased,
     undo_purchase,
     remove_from_active_list,
+    list_fingerprint,
 )
 from app.services.vision_service import (
     identify_grocery_from_photo,
@@ -58,15 +60,25 @@ def render():
         # refreshable would refresh the page of everyone who has it open.
         @ui.refreshable
         def shopping_list():
-            _render_active_list(catalog, shopping_list.refresh)
+            _render_active_list(catalog, refresh)
 
-        def after_add():
-            _load_catalog(catalog, name_input)
+        def redraw():
+            _load_catalog(catalog, name_input)  # someone may have added a new item
             shopping_list.refresh()
 
-        name_input = _render_smart_add(catalog, after_add, user.get("role") == ROLE_ADMIN)
+        def refresh():
+            live.refresh()
+
+        name_input = _render_smart_add(catalog, refresh, user.get("role") == ROLE_ADMIN)
         _load_catalog(catalog, name_input)
         shopping_list()
+        # Items added or bought on other phones show up on their own
+        live = LiveView(_fingerprint, redraw)
+
+
+def _fingerprint() -> tuple:
+    with get_db() as db:
+        return list_fingerprint(db)
 
 
 def _load_catalog(catalog: dict, name_input):

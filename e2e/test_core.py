@@ -162,7 +162,8 @@ def test_admin_deletes_a_pending_review_the_manager_cannot(open_app, base_url):
 
 
 def test_too_many_wrong_passwords_lock_the_login(open_app):
-    page = open_app()
+    # Its own address (through the proxy header), so the lock doesn't affect other tests
+    page = open_app(from_address="198.51.100.77")
     select_user(page, "Rosa")
     password = page.locator("input[type=password]")
     for _ in range(3):

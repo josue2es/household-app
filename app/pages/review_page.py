@@ -16,6 +16,7 @@ from nicegui import ui, run
 
 from app import auth
 from app.database import get_db
+from app.live import LiveView
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_LABELS, ROLE_HOUSEKEEPER, TaskCheck
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, star_rating,
@@ -23,7 +24,7 @@ from app.ui_helpers import (
     refresh_nav,
 )
 from app.services.photo_service import delete_photo
-from app.services.task_service import get_completion_on
+from app.services.task_service import get_completion_on, tasks_fingerprint
 from app.services.check_service import (
     KIND_PHOTO,
     KIND_INSPECTION,
@@ -37,6 +38,7 @@ from app.services.check_service import (
     purge_stale_checks,
     pending_review_days,
     average_rating,
+    checks_fingerprint,
 )
 
 HOUSEKEEPER = ROLE_LABELS[ROLE_HOUSEKEEPER].lower()
@@ -59,10 +61,19 @@ def render(user: dict, day: str | None = None):
             _build_page(shown_day, today, can_edit, can_delete, refresh)
 
         def refresh():
-            content.refresh()
+            live.refresh()
             refresh_nav()  # the "pending reviews" counter
 
+        def fingerprint():
+            with get_db() as db:
+                return (local_today(), checks_fingerprint(db, shown_day), tasks_fingerprint(db),
+                        pending_review_days(db, today))
+
         content()
+        # Changes by others (a new photo, a deleted review) are offered with an
+        # "Actualizar" button rather than redrawn, which could lose a comment
+        # being typed.
+        live = LiveView(fingerprint, content.refresh, ask_first=True)
 
 
 def _build_page(day: date, today: date, can_edit: bool, can_delete: bool, refresh):

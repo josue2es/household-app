@@ -357,3 +357,19 @@ def mark_feedback_seen(db: Session, check_ids: list[int]) -> None:
         db.query(TaskCheck).filter(
             TaskCheck.id.in_(check_ids), TaskCheck.seen_at.is_(None)
         ).update({TaskCheck.seen_at: datetime.utcnow()}, synchronize_session=False)
+
+
+# --- Live updates (see app/live.py) ---
+
+def checks_fingerprint(db: Session, day: date) -> tuple:
+    """Changes whenever one of the day's checks does: a photo, a rating, a deletion."""
+    return tuple(tuple(row) for row in db.query(
+        TaskCheck.id, TaskCheck.photo_path, TaskCheck.rating, TaskCheck.comment, TaskCheck.reviewed_at,
+    ).filter(TaskCheck.day == day).order_by(TaskCheck.id))
+
+
+def feedback_fingerprint(db: Session, since: date) -> tuple:
+    """Changes whenever a rating since that day does."""
+    return tuple(tuple(row) for row in db.query(
+        TaskCheck.id, TaskCheck.rating, TaskCheck.comment, TaskCheck.reviewed_at,
+    ).filter(TaskCheck.day >= since, TaskCheck.rating.isnot(None)).order_by(TaskCheck.id))

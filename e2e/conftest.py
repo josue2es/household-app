@@ -105,12 +105,19 @@ def open_app(browser, base_url, request):
     `open_app("Rosa")` logs in as that person on a new phone-sized browser
     and returns the page. `open_app()` returns a logged-out page. Fails the
     test if any page had a JavaScript error.
+
+    The app runs for the whole session, so what it keeps in memory (like
+    the wrong-password counter) carries over between tests: a test that
+    locks a login uses its own `from_address`.
     """
     contexts, errors = [], []
 
-    def _open(name: str | None = None) -> Page:
+    def _open(name: str | None = None, from_address: str | None = None) -> Page:
+        # from_address: pretend to come through a proxy (like Caddy) from that address
+        headers = {"X-Forwarded-For": from_address} if from_address else {}
         context = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
-                                      is_mobile=True, has_touch=True, locale="es-MX")
+                                      is_mobile=True, has_touch=True, locale="es-MX",
+                                      extra_http_headers=headers)
         contexts.append(context)
         page = context.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))

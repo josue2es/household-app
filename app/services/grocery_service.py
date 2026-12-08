@@ -180,3 +180,11 @@ def remove_from_active_list(db: Session, active_item_id: int) -> None:
     )
     if entry:
         db.delete(entry)
+
+def list_fingerprint(db: Session) -> tuple:
+    """Changes whenever the shopping list does (live updates, see app/live.py)."""
+    return tuple(
+        row.id for row in db.query(ActiveShoppingItem.id)
+        .filter(ActiveShoppingItem.is_purchased.is_(False))
+        .order_by(ActiveShoppingItem.id)
+    )

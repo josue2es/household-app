@@ -126,6 +126,14 @@ A shared shopping list with a smart search field.
 | Mascotas | Pet food |
 | Otros | Batteries, matches, lightbulbs |
 
+### Live updates
+
+Open pages follow what others do, within a few seconds and without reloading: an item added or bought on another phone appears or disappears on the shopping list, a completed task updates everyone's **Tareas**, and the red counters on the tabs update by themselves. Changes made through the [MCP server](#mcp-server-ai-agent-access) show up too.
+
+**Revisión** is the exception: since the manager may be typing a comment, it shows a **Hay novedades · Actualizar** button instead of redrawing on its own. Nothing redraws while a dialog or a ⋮ menu is open.
+
+(How: each page checks a small summary of its data every 4 seconds and redraws when it changed — `app/live.py`.)
+
 ---
 
 ## Tech stack

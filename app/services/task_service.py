@@ -7,6 +7,7 @@ Key responsibilities:
   - Listing tasks that are still pending today.
 """
 from datetime import datetime, date, time, timedelta, timezone
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import Task, TaskLog
@@ -372,3 +373,12 @@ def create_task(
     db.add(task)
     db.flush()
     return task
+
+
+def tasks_fingerprint(db: Session) -> tuple:
+    """Changes whenever a task or a completion does (live updates, see app/live.py)."""
+    tasks = tuple(tuple(row) for row in db.query(
+        Task.id, Task.name, Task.description, Task.frequency_type, Task.frequency_config, Task.is_active,
+    ).order_by(Task.id))
+    completions = tuple(db.query(func.count(TaskLog.id), func.max(TaskLog.id)).one())
+    return tasks, completions

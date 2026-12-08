@@ -4,6 +4,7 @@ from nicegui import ui, run
 
 from app import auth
 from app.database import get_db
+from app.live import LiveView
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, local_time, show_error,
@@ -17,6 +18,7 @@ from app.services.check_service import (
     submit_photo,
     task_needs_photo,
     undo_proof,
+    checks_fingerprint,
 )
 from app.services.task_service import (
     LOCAL_TZ,
@@ -28,6 +30,7 @@ from app.services.task_service import (
     complete_task,
     undo_task_completion,
     get_completion_on,
+    tasks_fingerprint,
 )
 
 FREQUENCY_LABELS = {
@@ -53,9 +56,14 @@ def render(user: dict):
         # refreshable would refresh the page of everyone who has it open.
         @ui.refreshable
         def content():
-            _build_page(user, view, content.refresh)
+            _build_page(user, view, refresh)
+
+        def refresh():
+            live.refresh()
 
         content()
+        # Changes made on other phones (or by the MCP server) show up on their own
+        live = LiveView(_fingerprint, content.refresh)
 
         # --- Add button ---
         if user["role"] in (ROLE_ADMIN, ROLE_MANAGER):
@@ -64,6 +72,13 @@ def render(user: dict):
                     icon="add",
                     on_click=lambda: ui.navigate.to("/tasks/new"),
                 ).props("fab color=primary aria-label='Nueva tarea'")
+
+
+def _fingerprint() -> tuple:
+    """What this page shows, in short: it changes whenever the page should (app/live.py)."""
+    today = datetime.now(LOCAL_TZ).date()
+    with get_db() as db:
+        return today, tasks_fingerprint(db), checks_fingerprint(db, today)
 
 
 def _build_page(user: dict, view: dict, refresh):

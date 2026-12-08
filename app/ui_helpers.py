@@ -14,6 +14,7 @@ from typing import Callable
 
 from nicegui import app, context, ui
 from app import auth
+from app.live import LiveView
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_LABELS
 from app.services.task_service import LOCAL_TZ
@@ -94,7 +95,9 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = ""):
                     _nav_button(icon, label, target, key == active_tab, badges.get(key, 0))
 
         nav()
-    app.storage.client["refresh_nav"] = nav.refresh
+        # The counters follow what others do (a new photo to review, a new rating)
+        nav_live = LiveView(lambda: _nav_badges(role), nav.refresh)
+    app.storage.client["refresh_nav"] = nav_live.refresh
 
 
 def refresh_nav():

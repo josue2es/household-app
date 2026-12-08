@@ -240,3 +240,22 @@ body {
   from { transform: translateY(16px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
+
+/* ---------- "Hay novedades · Actualizar" (app/live.py) ---------- */
+
+.hogar-live-prompt {
+  position: fixed;
+  top: calc(76px + env(safe-area-inset-top));
+  left: 0;
+  right: 0;
+  z-index: 2500;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;  /* only the button takes taps */
+  animation: hogar-snackbar-in 0.2s ease-out;
+}
+
+.hogar-live-prompt .q-btn {
+  pointer-events: auto;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+}
