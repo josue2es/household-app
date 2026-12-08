@@ -5,6 +5,7 @@ from nicegui import ui, run
 from app import auth
 from app.database import get_db
 from app.live import LiveView
+from app.services.push_service import notify_new_photo
 from app.services.day_off_service import days_off_between, is_day_off
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER
 from app.ui_helpers import (
@@ -356,14 +357,15 @@ def _render_photo_check_card(check: dict, refresh):
                         ).classes("text-xs text-amber-800 mt-1")
                 pill("Requiere foto", "warning")
 
-            async def on_photo(image_bytes, check_id=check["id"]):
-                user_id = auth.current_user_id()
-                if user_id is None:
+            async def on_photo(image_bytes, check_id=check["id"], task_name=check["name"]):
+                current = auth.current_user()
+                if current is None:
                     ui.navigate.to("/login")
                     return
-                await run.io_bound(submit_photo, check_id, user_id, image_bytes)
+                await run.io_bound(submit_photo, check_id, current["id"], image_bytes)
                 ui.notify("¡Foto guardada y tarea completada!", type="positive", position="top")
                 refresh()
+                notify_new_photo(task_name, current["name"])  # the manager's phone
 
             camera_button("Tomar foto y completar", on_photo).classes("w-full")
         return

@@ -38,6 +38,7 @@ ENV = {
     "STORAGE_SECRET": "e2e-tests",
     "APP_HOST": "127.0.0.1",
     "GEMINI_API_KEY": "",  # no calls to Gemini from the tests
+    "PUSH_ALLOW_LOCAL": "1",  # notifications may go to the fake push service in e2e/test_push.py
 }
 
 

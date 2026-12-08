@@ -9,6 +9,7 @@ APP_PORT in .env).
 """
 import logging
 import os
+from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -18,6 +19,8 @@ from nicegui import ui, run, app as nicegui_app
 from app.database import get_db, init_db
 from app import auth, pwa, theme
 from app.backup import nightly_backup
+from app.services import push_service
+from app.services.task_service import LOCAL_TZ
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, TaskCheck
 from app.services.check_service import KIND_PHOTO, purge_stale_checks
 from app.services.photo_service import photo_file
@@ -189,6 +192,18 @@ nicegui_app.timer(3600, lambda: run.io_bound(purge_stale_checks))
 # Nightly backup of the database and photos (see app/backup.py): checked every
 # hour, so a server that was off at BACKUP_HOUR catches up when it starts.
 nicegui_app.timer(3600, lambda: run.io_bound(nightly_backup))
+
+
+def morning_reminder() -> None:
+    """The housekeepers' morning notification (see app/services/push_service.py)."""
+    try:
+        push_service.morning_reminder(datetime.now(LOCAL_TZ))
+    except Exception:
+        logging.getLogger("household.push").exception("Morning reminder failed")
+
+
+# Checked every 5 minutes; it goes out once a day after PUSH_REMINDER_HOUR.
+nicegui_app.timer(300, lambda: run.io_bound(morning_reminder))
 
 # `storage_secret` is required for app.storage.user. In production set via env var.
 STORAGE_SECRET = os.environ.get("STORAGE_SECRET", "dev-secret-change-me")

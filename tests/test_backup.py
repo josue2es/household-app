@@ -37,6 +37,13 @@ def test_backup_has_the_database_and_the_photos(backup_folder):
     assert not list(backup_folder.glob("*.partial"))
 
 
+def test_backup_keeps_the_push_key(backup_folder):
+    from app.services import push_service
+    push_service.public_key()  # makes the key file
+    backup.make_backup(NIGHT)
+    assert (backup_folder / "vapid_private.pem").read_bytes() == push_service.KEY_FILE.read_bytes()
+
+
 def test_later_backups_copy_only_new_photos_and_keep_deleted_ones(backup_folder):
     first = save_photo(jpeg_bytes(), NIGHT.date(), 1)
     backup.make_backup(NIGHT)

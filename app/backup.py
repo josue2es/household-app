@@ -10,6 +10,8 @@ A backup is:
     BACKUP_DIR/household-2026-12-08-0300.db   a consistent copy of the database
     BACKUP_DIR/photos/...                     the photos (new ones are copied;
                                               none are ever removed here)
+    BACKUP_DIR/vapid_private.pem              the push notification key (so
+                                              phones stay subscribed after a restore)
 
 The newest BACKUP_KEEP database copies are kept (default 14).
 
@@ -68,6 +70,9 @@ def make_backup(now: datetime | None = None) -> Path:
     partial.replace(db_copy)  # only complete copies get the final name
 
     photos = _copy_new_photos(target / "photos")
+    push_key = DATA_DIR / "vapid_private.pem"
+    if push_key.exists():
+        shutil.copy2(push_key, target / push_key.name)
     removed = _remove_old_copies(target)
     log.info("Backup %s: %d new photo(s); %d old copy(ies) removed", db_copy, photos, removed)
     return db_copy

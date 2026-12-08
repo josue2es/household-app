@@ -216,6 +216,38 @@ class DayOff(Base):
 
 
 # ============================================================
+# PUSH NOTIFICATIONS
+# ============================================================
+class PushSubscription(Base):
+    """
+    One phone (or browser) that turned notifications on, for one user.
+    The endpoint is the address of that phone at its push service (Google,
+    Apple, Mozilla); p256dh and auth encrypt the messages for it.
+    See app/services/push_service.py.
+    """
+    __tablename__ = "push_subscriptions"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    endpoint = Column(String(500), nullable=False, unique=True)
+    p256dh = Column(String(200), nullable=False)
+    auth = Column(String(100), nullable=False)
+    user_agent = Column(String(300), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<PushSubscription user={self.user_id}>"
+
+
+class AppState(Base):
+    """Small values the app must remember across restarts (e.g. the last reminder sent)."""
+    __tablename__ = "app_state"
+
+    key = Column(String(50), primary_key=True)
+    value = Column(String(200), nullable=True)
+
+
+# ============================================================
 # GROCERY_ITEMS  (the "library" of all known items)
 # ============================================================
 class GroceryItem(Base):

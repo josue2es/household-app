@@ -17,5 +17,7 @@ services:
       - GEMINI_MODEL=${GEMINI_MODEL:-}
       - BACKUP_KEEP=${BACKUP_KEEP:-}
       - BACKUP_HOUR=${BACKUP_HOUR:-}
+      - PUSH_CONTACT=${PUSH_CONTACT:-}
+      - PUSH_REMINDER_HOUR=${PUSH_REMINDER_HOUR:-}
       # - BACKUP_DIR=/backups
     restart: unless-stopped

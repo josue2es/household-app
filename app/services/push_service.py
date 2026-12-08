@@ -1,0 +1,224 @@
+"""
+Push notifications — alerts that reach a phone even when the app is closed.
+
+How it fits together:
+  - The app has its own key pair (VAPID), made on first start and kept in
+    DATA_DIR/vapid_private.pem. Phones get the public half.
+  - When someone taps "Activar notificaciones" (avatar menu), their phone
+    asks permission and gives us a *subscription*: the address of that
+    phone at its push service (Google, Apple, Mozilla) plus keys to
+    encrypt for it. We keep one row per phone (PushSubscription).
+  - To notify someone we send an encrypted message to each of their
+    phones' addresses (pywebpush). The service worker (static/pwa/sw.js)
+    shows it, and opens the right page when it's tapped.
+
+Phones that unsubscribed or uninstalled the app answer 404/410: their
+row is deleted. On an iPhone, notifications only work in the installed
+app (iOS 16.4+).
+
+What is sent, and when:
+  - a new proof photo -> managers ("Nueva foto para revisar")
+  - a new or edited rating -> housekeepers ("Nueva evaluación")
+  - every morning at PUSH_REMINDER_HOUR -> housekeepers, except on days off
+"""
+import json
+import logging
+import os
+import threading
+from datetime import datetime
+from urllib.parse import urlsplit
+
+from cryptography.hazmat.primitives import serialization
+from py_vapid import Vapid
+from py_vapid.utils import b64urlencode
+from pywebpush import WebPushException, webpush
+from sqlalchemy.orm import Session
+
+from app.database import DATA_DIR, get_db
+from app.models import ROLE_HOUSEKEEPER, ROLE_MANAGER, AppState, PushSubscription, User
+
+log = logging.getLogger("household.push")
+
+KEY_FILE = DATA_DIR / "vapid_private.pem"
+REMINDER_STATE_KEY = "morning_reminder_day"
+TTL_SECONDS = 12 * 3600  # a phone that's off for longer doesn't get stale alerts
+
+_vapid: Vapid | None = None
+_key_lock = threading.Lock()
+
+
+# --- Keys ---
+
+def _keys() -> Vapid:
+    """The app's VAPID key pair, made and saved on first use."""
+    global _vapid
+    with _key_lock:
+        if _vapid is None:
+            if KEY_FILE.exists():
+                _vapid = Vapid.from_file(str(KEY_FILE))
+            else:
+                _vapid = Vapid()
+                _vapid.generate_keys()
+                _vapid.save_key(str(KEY_FILE))
+                KEY_FILE.chmod(0o600)
+                log.info("Created the push notification keys in %s", KEY_FILE)
+        return _vapid
+
+
+def public_key() -> str:
+    """The public key phones need to subscribe (base64url, uncompressed P-256 point)."""
+    raw = _keys().public_key.public_bytes(serialization.Encoding.X962,
+                                          serialization.PublicFormat.UncompressedPoint)
+    return b64urlencode(raw)
+
+
+def _contact() -> str:
+    # Push services may write here if something's wrong with our messages
+    return os.environ.get("PUSH_CONTACT") or "mailto:hogar@example.com"
+
+
+def reminder_hour() -> int:
+    """Local hour of the morning reminder (0-23, default 8 a.m.)."""
+    return int(os.environ.get("PUSH_REMINDER_HOUR") or 8) % 24
+
+
+# --- Subscriptions ---
+
+def save_subscription(db: Session, user_id: int, subscription: dict, user_agent: str = "") -> None:
+    """Remember this phone for this user (replacing whoever had it before)."""
+    try:
+        endpoint = str(subscription["endpoint"])
+        keys = subscription["keys"]
+        p256dh, auth = str(keys["p256dh"]), str(keys["auth"])
+    except (KeyError, TypeError) as e:
+        raise ValueError("Suscripción inválida") from e
+    if not _is_push_service(endpoint):
+        raise ValueError("Suscripción inválida")
+    row = db.query(PushSubscription).filter(PushSubscription.endpoint == endpoint).first()
+    if row is None:
+        row = PushSubscription(endpoint=endpoint)
+        db.add(row)
+    row.user_id, row.p256dh, row.auth = user_id, p256dh, auth
+    row.user_agent = (user_agent or "")[:300]
+
+
+# The push services of the browsers people use (Chrome/Android/Samsung/Edge/
+# Opera use Google's; Safari/iPhone Apple's; Firefox Mozilla's; old Edge
+# Microsoft's). Only these are accepted, so a subscription can't make the
+# server send requests anywhere else.
+PUSH_SERVICE_HOSTS = ("fcm.googleapis.com", "android.googleapis.com", "push.apple.com",
+                      "push.services.mozilla.com", "notify.windows.com")
+
+
+def _is_push_service(endpoint: str) -> bool:
+    url = urlsplit(endpoint)
+    if os.environ.get("PUSH_ALLOW_LOCAL") == "1" and url.hostname == "127.0.0.1":
+        return True  # the browser tests' fake push service (e2e/test_push.py)
+    host = url.hostname or ""
+    return url.scheme == "https" and any(host == h or host.endswith("." + h) for h in PUSH_SERVICE_HOSTS)
+
+
+def remove_subscription(db: Session, endpoint: str) -> None:
+    db.query(PushSubscription).filter(PushSubscription.endpoint == endpoint).delete()
+
+
+def is_subscribed(db: Session, user_id: int, endpoint: str) -> bool:
+    return db.query(PushSubscription.id).filter(
+        PushSubscription.user_id == user_id, PushSubscription.endpoint == endpoint
+    ).first() is not None
+
+
+# --- Sending ---
+
+def send(user_ids: list[int], title: str, body: str, url: str = "/", tag: str | None = None) -> int:
+    """
+    Send a notification to every phone of these users. Blocking (network):
+    use notify() from the app. Returns how many phones it reached.
+    """
+    with get_db() as db:
+        targets = [
+            (s.endpoint, {"endpoint": s.endpoint, "keys": {"p256dh": s.p256dh, "auth": s.auth}})
+            for s in db.query(PushSubscription).filter(PushSubscription.user_id.in_(user_ids))
+        ]
+    if not targets:
+        return 0
+    payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag}, ensure_ascii=False)
+    sent, gone = 0, []
+    for endpoint, info in targets:
+        try:
+            webpush(info, payload, vapid_private_key=_keys(), vapid_claims={"sub": _contact()},
+                    ttl=TTL_SECONDS, timeout=10)
+            sent += 1
+        except WebPushException as e:
+            status = e.response.status_code if e.response is not None else None
+            if status in (404, 410):
+                gone.append(endpoint)  # unsubscribed or uninstalled
+            else:
+                log.warning("Push to %s… failed: %s", endpoint[:40], e)
+        except Exception as e:  # network trouble: don't let a notification break anything
+            log.warning("Push to %s… failed: %s: %s", endpoint[:40], type(e).__name__, e)
+    if gone:
+        with get_db() as db:
+            for endpoint in gone:
+                remove_subscription(db, endpoint)
+        log.info("Removed %d phone(s) that no longer accept notifications", len(gone))
+    log.info("Push %r sent to %d of %d phone(s)", title, sent, len(targets))
+    return sent
+
+
+def notify(user_ids: list[int], title: str, body: str, url: str = "/", tag: str | None = None) -> None:
+    """send() in the background, so the person who caused it never waits."""
+    if user_ids:
+        threading.Thread(target=send, args=(user_ids, title, body, url, tag), daemon=True).start()
+
+
+def users_with_role(db: Session, role: str) -> list[int]:
+    return [uid for (uid,) in db.query(User.id).filter(User.role == role, User.is_active.is_(True))]
+
+
+# --- What gets sent ---
+
+def notify_new_photo(task_name: str, by_name: str) -> None:
+    """A proof photo arrived: tell the managers."""
+    with get_db() as db:
+        managers = users_with_role(db, ROLE_MANAGER)
+    notify(managers, "Nueva foto para revisar", f"{by_name} terminó «{task_name}»", "/review", tag="review")
+
+
+def notify_new_rating(task_name: str, rating: int, comment: str) -> None:
+    """A check was rated: tell the housekeepers."""
+    with get_db() as db:
+        housekeepers = users_with_role(db, ROLE_HOUSEKEEPER)
+    stars = "★" * rating + "☆" * (5 - rating)
+    body = f"«{task_name}»: {comment}" if comment else f"«{task_name}»"
+    notify(housekeepers, f"Nueva evaluación {stars}", body, "/feedback", tag="feedback")
+
+
+def morning_reminder(now: datetime) -> bool:
+    """
+    The housekeepers' morning reminder, once a day after PUSH_REMINDER_HOUR,
+    not on days off. Called every few minutes by the web app; returns
+    whether it was sent now.
+    """
+    from app.services.day_off_service import is_day_off
+    from app.services.task_service import get_pending_tasks_today
+
+    if now.hour < reminder_hour():
+        return False
+    today = now.date().isoformat()
+    with get_db() as db:
+        state = db.get(AppState, REMINDER_STATE_KEY)
+        if state is not None and state.value == today:
+            return False  # already done today
+        if state is None:
+            state = AppState(key=REMINDER_STATE_KEY)
+            db.add(state)
+        state.value = today
+        if is_day_off(db, now.date()):
+            return False
+        pending = {uid: len(get_pending_tasks_today(db, uid)) for uid in users_with_role(db, ROLE_HOUSEKEEPER)}
+    for user_id, count in pending.items():
+        if count:
+            body = f"Hoy tienes {count} tarea{'s' if count != 1 else ''}. ¡Que tengas un buen día!"
+            send([user_id], "Buenos días", body, "/tasks", tag="reminder")
+    return True

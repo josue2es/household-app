@@ -17,6 +17,7 @@ from nicegui import ui, run
 from app import auth
 from app.database import get_db
 from app.live import LiveView
+from app.services.push_service import notify_new_rating
 from app.services.day_off_service import is_day_off
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_LABELS, ROLE_HOUSEKEEPER, TaskCheck
 from app.ui_helpers import (
@@ -330,6 +331,7 @@ def _review_form(check: dict, refresh):
             return
         show_success("Evaluación guardada")
         refresh()
+        notify_new_rating(check["name"], int(rating.value), (comment.value or "").strip())
 
     ui.button("Guardar evaluación", icon="save", on_click=save).classes("w-full").props(
         "color=primary"

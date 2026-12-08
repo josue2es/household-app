@@ -94,6 +94,20 @@ If several housekeepers have accounts, they share the same daily checks and feed
 
 ---
 
+### Notifications
+
+Hogar can alert phones even when the app is closed:
+
+| Who | When | Message |
+|---|---|---|
+| Managers | The housekeeper sends a proof photo | *Nueva foto para revisar — Rosa terminó «Sacar la basura»* |
+| Housekeepers | A check is rated (or a rating is edited) | *Nueva evaluación ★★★★☆ — «Sacar la basura»: comment* |
+| Housekeepers | Every morning at `PUSH_REMINDER_HOUR` (8 a.m.), except on days off | *Buenos días — Hoy tienes 6 tareas* |
+
+Each person turns them on **on each phone**: avatar menu → **Activar notificaciones** (the phone asks for permission and a test notification arrives). Tap it again to turn them off on that phone. Tapping a notification opens the page it's about.
+
+Requirements: the app must be opened over **HTTPS** (see [Caddy](#https-with-caddy-and-cloudflare)); on an **iPhone**, notifications only work in the [installed app](#installing-the-app-pwa) (iOS 16.4 or later), so install it first. The app makes its own key pair on first start (`data/vapid_private.pem`, included in the [backups](#backups)); there's nothing to configure, but set `PUSH_CONTACT` to your email so the push services can reach you if something's wrong. (`app/services/push_service.py`)
+
 ### Estadísticas
 
 Admins and managers open **Estadísticas** from the avatar menu:
@@ -360,6 +374,8 @@ Neither touches your real `data/` folder.
 | `BACKUP_DIR` | `data/backups` | Folder for the [nightly backups](#backups). With Docker, mount a folder and set it in `docker-compose.yml`. |
 | `BACKUP_KEEP` | `14` | How many nightly database copies to keep. |
 | `BACKUP_HOUR` | `3` | Local hour (0–23) of the nightly backup. |
+| `PUSH_CONTACT` | `mailto:hogar@example.com` | Your email (`mailto:you@example.com`), sent with each [notification](#notifications) so the push services can contact you about problems. |
+| `PUSH_REMINDER_HOUR` | `8` | Local hour (0–23) of the housekeeper's morning reminder. |
 | `MCP_PORT` | `8081` | Port of the [MCP server](#mcp-server-ai-agent-access) in SSE mode when run without Docker (the `household-app-mcp` systemd service). Must differ from `APP_PORT`. Docker ignores it: the host port (8091) is set in `docker-compose.yml`. |
 
 Set them in a `.env` file at the project root (copy `.env.example` to start). Both ways of running the app read it: Docker Compose passes the values into the container, and a local run loads the file at startup. A variable already set in your shell takes priority over `.env`.
@@ -377,6 +393,7 @@ Every night (at `BACKUP_HOUR`, 3 a.m. by default) the app saves a backup in `BAC
 
 - `household-YYYY-MM-DD-HHMM.db`: a complete copy of the database, taken safely even while the app is in use. The newest 14 are kept (`BACKUP_KEEP`).
 - `photos/`: the task photos. New ones are added each night; photos deleted from the app stay in the backup.
+- `vapid_private.pem`: the key for [notifications](#notifications).
 
 If the server is off at that hour, the backup runs as soon as it starts again. To make one right now:
 
@@ -391,7 +408,7 @@ docker compose exec household-app python -m app.backup  # with Docker
 30 3 * * * rclone copy /path/to/household-app/data/backups my-cloud:household-backups
 ```
 
-**To restore** a backup: stop the app, copy the chosen `household-….db` over `data/household.db`, copy `photos/` back into `data/photos/`, and start the app again. Do a test restore once (on another computer, or in a copy of the project folder) so you know it works before you need it.
+**To restore** a backup: stop the app, copy the chosen `household-….db` over `data/household.db`, copy `photos/` back into `data/photos/` and `vapid_private.pem` back into `data/` (without it, phones must turn notifications on again), and start the app again. Do a test restore once (on another computer, or in a copy of the project folder) so you know it works before you need it.
 
 ### Timezone
 
@@ -636,6 +653,8 @@ SQLite file: `data/household.db`
 | `task_checks` | The [daily photo checks](#daily-photo-checks): day, kind (`photo` / `inspection`), task, photo, and the manager's rating and comment |
 | `check_draws` | The days whose checks have been drawn, so deleting checks never triggers a new draw |
 | `days_off` | The housekeeper's days off (no checks drawn) |
+| `push_subscriptions` | The phones that turned [notifications](#notifications) on, one row per phone |
+| `app_state` | Small values kept across restarts (the day of the last morning reminder) |
 | `grocery_items` | Item catalog with purchase counts for autocomplete sorting |
 | `active_shopping_list` | Current shopping list (pending and purchased entries), with an optional note per item |
 
