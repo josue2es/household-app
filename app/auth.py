@@ -7,10 +7,27 @@ per-browser dictionary that persists across page reloads.
 The session only remembers *who* is logged in. Their role and whether
 their account is still active are read from the database on every page
 load (see `current_user`), so an admin's changes take effect right away.
+
+Too many wrong passwords lock that user out from that address for a while
+(see `login_wait`), so nobody can guess a password by trying them all.
 """
+import logging
+from datetime import datetime, timedelta
+
 from nicegui import app
 from app.database import get_db
 from app.models import User, ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER
+
+log = logging.getLogger("household.auth")
+
+# After this many wrong passwords within LOCKOUT, the same user can't log in
+# from the same address until LOCKOUT has passed since the last attempt.
+MAX_FAILED_LOGINS = 5
+LOCKOUT = timedelta(minutes=15)
+
+# (user name in lowercase, address) -> times of recent wrong passwords.
+# Kept in memory: a restart forgets them, which is fine for a household app.
+_failed_logins: dict[tuple[str, str], list[datetime]] = {}
 
 # The page each role lands on after logging in.
 HOME_PAGES = {
@@ -98,3 +115,54 @@ def list_users() -> list[tuple[int, str, str]]:
     with get_db() as db:
         users = db.query(User).filter(User.is_active.is_(True)).order_by(User.name).all()
         return [(u.id, u.name, u.avatar_color) for u in users]
+
+
+# ---------- Too many wrong passwords ----------
+
+def client_address(request) -> str:
+    """
+    The visitor's IP address. Behind a reverse proxy on this machine (Caddy,
+    see the README) every request comes from 127.0.0.1, and the proxy says
+    who the visitor really is in the X-Forwarded-For header.
+    """
+    host = request.client.host if request.client else "unknown"
+    if host in ("127.0.0.1", "::1"):
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded.strip():
+            return forwarded.split(",")[0].strip()
+    return host
+
+
+def _recent_failures(key: tuple[str, str], now: datetime) -> list[datetime]:
+    recent = [t for t in _failed_logins.get(key, []) if now - t < LOCKOUT]
+    if recent:
+        _failed_logins[key] = recent
+    else:
+        _failed_logins.pop(key, None)
+    return recent
+
+
+def login_wait(username: str, address: str, now: datetime | None = None) -> timedelta | None:
+    """How long this user must wait to try again from this address, or None if they can try now."""
+    now = now or datetime.now()
+    recent = _recent_failures((username.lower(), address), now)
+    if len(recent) >= MAX_FAILED_LOGINS:
+        return recent[-1] + LOCKOUT - now
+    return None
+
+
+def record_failed_login(username: str, address: str, now: datetime | None = None) -> int:
+    """Count a wrong password. Returns how many attempts are left before the lock."""
+    now = now or datetime.now()
+    key = (username.lower(), address)
+    recent = _recent_failures(key, now) + [now]
+    _failed_logins[key] = recent
+    if len(recent) == MAX_FAILED_LOGINS:
+        log.warning("Login for %r locked for %d minutes after %d wrong passwords from %s",
+                    username, LOCKOUT.seconds // 60, MAX_FAILED_LOGINS, address)
+    return max(0, MAX_FAILED_LOGINS - len(recent))
+
+
+def clear_failed_logins(username: str, address: str) -> None:
+    """After a successful login, start counting from zero again."""
+    _failed_logins.pop((username.lower(), address), None)

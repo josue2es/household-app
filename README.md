@@ -14,6 +14,8 @@ Built with Python, [NiceGUI](https://nicegui.io/), and SQLite. Deployed via Dock
 
 Tap your name, then type your password. Each phone remembers who logged in last and selects them next time, so usually only the password is needed. To log out, tap your avatar (top right) and then **Cerrar sesión**.
 
+After 5 wrong passwords in 15 minutes, that person can't log in from that phone (or network) for 15 minutes, so nobody can find a password by trying many. The app warns when 2 attempts are left. Other people can still log in from the same phone. (Behind [Caddy](#https-with-caddy-and-cloudflare), the visitor's address comes from the `X-Forwarded-For` header Caddy adds.)
+
 ### Tareas (Chores)
 
 Track recurring and one-off household tasks. The dashboard shows only what is due today, divided into two sections:

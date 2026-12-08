@@ -5,6 +5,7 @@ The phone remembers who logged in last (in the browser's localStorage)
 and selects them the next time, so usually only the password is needed.
 """
 import json
+import math
 
 from nicegui import ui
 from app import auth
@@ -35,6 +36,7 @@ def render():
 
         selected = {"name": None}
         tiles: dict[str, ui.card] = {}
+        address = auth.client_address(ui.context.client.request)  # for the wrong-password limit
 
         # --- One tile per person ---
         with ui.row().classes("w-full justify-center gap-3"):
@@ -56,14 +58,27 @@ def render():
             )
 
             def attempt_login():
-                user = auth.authenticate(selected["name"] or "", password_input.value or "")
+                name = selected["name"] or ""
+                wait = auth.login_wait(name, address)
+                if wait:
+                    _show_locked(wait.total_seconds())
+                    return
+                user = auth.authenticate(name, password_input.value or "")
                 if user:
+                    auth.clear_failed_logins(name, address)
                     auth.login(user)
                     ui.navigate.to(auth.home_page(user["role"]))
+                    return
+                attempts_left = auth.record_failed_login(name, address)
+                if attempts_left == 0:
+                    _show_locked(auth.LOCKOUT.total_seconds())
+                elif attempts_left <= 2:
+                    show_error(f"Contraseña incorrecta. Te queda{'n' if attempts_left > 1 else ''} "
+                               f"{attempts_left} intento{'s' if attempts_left > 1 else ''}.")
                 else:
                     show_error("Contraseña incorrecta")
-                    password_input.value = ""
-                    password_input.run_method("focus")
+                password_input.value = ""
+                password_input.run_method("focus")
 
             # Pressing Enter in password field also logs in
             password_input.on("keydown.enter", attempt_login)
@@ -74,6 +89,7 @@ def render():
         password_card.set_visibility(False)
 
         def select(name: str):
+            switching = selected["name"] not in (None, name)
             selected["name"] = name
             for tile_name, tile in tiles.items():
                 if tile_name == name:
@@ -82,7 +98,9 @@ def render():
                     tile.classes(remove=SELECTED_CLASSES)
             greeting.set_text(f"Hola, {name}")
             password_card.set_visibility(True)
-            password_input.value = ""
+            if switching:
+                # Only then: on the first tap the person may already be typing.
+                password_input.value = ""
             password_input.run_method("focus")
             ui.run_javascript(
                 f"try {{ localStorage.setItem('{LAST_USER_KEY}', {json.dumps(name)}) }} catch (e) {{}}"
@@ -99,3 +117,9 @@ def render():
                     if (tile) tile.click();
                 }} catch (e) {{}}
             """), once=True)
+
+
+def _show_locked(seconds: float):
+    minutes = max(1, math.ceil(seconds / 60))
+    show_error(f"Demasiados intentos. Espera {minutes} minuto{'s' if minutes > 1 else ''} "
+               "e intenta de nuevo.")

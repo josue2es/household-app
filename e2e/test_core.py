@@ -5,7 +5,7 @@ import re
 from PIL import Image
 from playwright.sync_api import expect
 
-from actions import assert_not_reloaded, log_in, no_reload_marker
+from actions import assert_not_reloaded, log_in, no_reload_marker, select_user
 
 TRASH = "button[aria-label='Eliminar revisión']"
 
@@ -40,7 +40,7 @@ def test_login_by_tile_and_the_phone_remembers(open_app):
 
 def test_wrong_password(open_app):
     page = open_app()
-    page.locator("[data-user='Marta']").click()
+    select_user(page, "Marta")
     page.locator("input[type=password]").fill("nope")
     page.locator("input[type=password]").press("Enter")
     expect(page.get_by_text("Contraseña incorrecta")).to_be_visible()
@@ -159,3 +159,27 @@ def test_admin_deletes_a_pending_review_the_manager_cannot(open_app, base_url):
     rosa = open_app("Rosa")
     expect(rosa.get_by_text("Requiere foto")).to_have_count(1)
     expect(rosa.locator(".hogar-row", has_text="Regar plantas")).to_be_visible()
+
+
+def test_too_many_wrong_passwords_lock_the_login(open_app):
+    page = open_app()
+    select_user(page, "Rosa")
+    password = page.locator("input[type=password]")
+    for _ in range(3):
+        password.fill("nope")
+        password.press("Enter")
+    expect(page.get_by_text("Te quedan 2 intentos")).to_be_visible()
+    for _ in range(2):
+        password.fill("nope")
+        password.press("Enter")
+    expect(page.get_by_text("Demasiados intentos. Espera 15 minutos").first).to_be_visible()
+
+    password.fill("secret123")  # even the right one, while locked
+    password.press("Enter")
+    expect(page).to_have_url(re.compile(r"/login$"))
+
+    # Someone else can still log in from the same phone
+    select_user(page, "Marta")
+    page.locator("input[type=password]").fill("secret123")
+    page.locator("input[type=password]").press("Enter")
+    page.wait_for_url("**/review")

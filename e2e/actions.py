@@ -4,8 +4,14 @@ from playwright.sync_api import Page
 PASSWORD = "secret123"  # every demo user's (e2e/seed.py)
 
 
-def log_in(page: Page, name: str):
+def select_user(page: Page, name: str):
+    """Tap the person's tile and wait until the app has selected them."""
     page.locator(f"[data-user='{name}']").click()
+    page.get_by_text(f"Hola, {name}").wait_for()
+
+
+def log_in(page: Page, name: str):
+    select_user(page, name)
     page.locator("input[type=password]").fill(PASSWORD)
     page.locator("input[type=password]").press("Enter")
     page.wait_for_url(lambda url: "/login" not in url)
