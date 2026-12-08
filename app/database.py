@@ -4,17 +4,27 @@ Database connection and session management.
 This module sets up the SQLAlchemy "engine" (the connection to SQLite)
 and provides a way to get a "session" (a temporary workspace for queries).
 """
+import os
 from pathlib import Path
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 from contextlib import contextmanager
 
 # --- File location ---
-# The DB file lives in the `data/` folder at the project root.
+# The DB file lives in the `data/` folder at the project root, or in the
+# folder set by DATA_DIR (the tests use a temporary one).
 # We use Path so it works on Windows AND Linux (the VPS).
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PROJECT_ROOT / "data"
-DATA_DIR.mkdir(exist_ok=True)  # Create the folder if it doesn't exist
+
+# Settings from the project's .env file, if there is one. Loaded here because
+# every entry point (web app, MCP server, admin CLI) imports this module first,
+# so DATA_DIR can come from .env too. Variables already set in the environment
+# win over .env, so Docker's settings are never overridden.
+load_dotenv(PROJECT_ROOT / ".env")
+
+DATA_DIR = Path(os.environ.get("DATA_DIR") or PROJECT_ROOT / "data")
+DATA_DIR.mkdir(parents=True, exist_ok=True)  # Create the folder if it doesn't exist
 DB_PATH = DATA_DIR / "household.db"
 # Task photos (proofs and inspections) are saved here — see photo_service.py.
 PHOTOS_DIR = DATA_DIR / "photos"

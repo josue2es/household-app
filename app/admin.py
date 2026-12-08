@@ -284,7 +284,7 @@ def edit_grocery() -> None:
         gi.category = new_category
         gi.purchase_count = new_count
 
-    print(f"\n✓ Item updated.")
+    print("\n✓ Item updated.")
 
 
 def delete_grocery() -> None:
@@ -506,7 +506,7 @@ def edit_task() -> None:
         t.frequency_type = new_ftype
         t.frequency_config = new_fconfig
 
-    print(f"\n✓ Task updated.")
+    print("\n✓ Task updated.")
 
 
 def delete_task() -> None:
@@ -813,7 +813,7 @@ def edit_user() -> None:
         u.avatar_color = new_color
         u.role = new_role
 
-    print(f"\n✓ User updated.")
+    print("\n✓ User updated.")
 
 
 def delete_user() -> None:
@@ -857,7 +857,7 @@ def pick_user(message: str) -> dict | None:
     print()
     for idx, (uid, name, color, role) in enumerate(rows, start=1):
         print(f"  {idx}. {name} ({role}, {color})")
-    print(f"  0. Cancel")
+    print("  0. Cancel")
     print()
 
     choice = prompt(message)
@@ -1316,7 +1316,7 @@ def export_data() -> None:
     print(f"\nExports go to a timestamped subfolder under: {default_dir.resolve()}")
     print("(Press Enter to use the default, or type a different base path)\n")
 
-    base_str = prompt(f"Base folder [./exports]") or str(default_dir)
+    base_str = prompt("Base folder [./exports]") or str(default_dir)
     base = Path(base_str).expanduser()
 
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")

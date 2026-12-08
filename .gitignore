@@ -26,3 +26,8 @@ Thumbs.db
 
 # CVS Exports
 exports/
+# NiceGUI session storage (created where the app runs)
+.nicegui/
+
+# Screenshots of failed browser tests
+e2e-artifacts/

@@ -140,6 +140,7 @@ A shared shopping list with a smart search field.
 | Look and feel | Colors and button defaults in `app/theme.py`, shared styles in `app/static/theme.css`, layout (header, bottom nav, building blocks) in `app/ui_helpers.py` |
 | Dependencies | [uv](https://docs.astral.sh/uv/) — declared in `pyproject.toml`, pinned in `uv.lock`; used both locally and in the Docker image |
 | Deployment | Docker + Docker Compose, or systemd services (`deploy/`) |
+| Tests | [pytest](https://pytest.org/) for the app's rules, [Playwright](https://playwright.dev/python/) for the browser flows, [Ruff](https://docs.astral.sh/ruff/) for mistakes; run on every pull request by GitHub Actions |
 
 ---
 
@@ -295,6 +296,25 @@ Keep `/sse` and `/messages/*` at the root of the domain: the MCP server tells cl
 
 ---
 
+## Tests
+
+Two kinds of tests, both run by GitHub Actions on every pull request (`.github/workflows/tests.yml`):
+
+- **Unit tests** (`tests/`) check the app's rules directly: when each frequency type is due, the daily draw, reviews, the shopping list, accounts. Each test gets its own empty database in a temporary folder. They take a few seconds.
+- **Browser tests** (`e2e/`) start the real app on a throwaway database filled with demo data (`e2e/seed.py`) and use it in Chromium at phone size: logging in, completing and undoing tasks, photos, the shopping list, reviews. Screenshots of failed tests are saved in `e2e-artifacts/`.
+
+```bash
+uv run pytest                        # unit tests
+uv run ruff check app tests e2e      # mistakes: unused imports, undefined names, ...
+
+uv run playwright install chromium   # once: download the browser for the browser tests
+uv run pytest e2e                    # browser tests
+```
+
+Neither touches your real `data/` folder.
+
+---
+
 ## Configuration
 
 | Environment variable | Default | Description |
@@ -306,6 +326,7 @@ Keep `/sse` and `/messages/*` at the root of the domain: the MCP server tells cl
 | `APP_HOST` | `0.0.0.0` | Network address the web app listens on when run without Docker. `0.0.0.0` accepts connections from other devices (e.g. your phone on the same Wi-Fi); `127.0.0.1` accepts only this machine, which is what you want [behind Caddy](#https-with-caddy-and-cloudflare). Docker ignores it. |
 | `APP_PORT` | `8080` | Port the web app listens on when run without Docker (locally with `uv run python -m app.main`, or as a [systemd service](#as-a-systemd-service-linux-no-docker)). Docker ignores it: the container always uses 8080 inside, and the host port (8090) is set in `docker-compose.yml`. |
 | `MCP_HOST` | `0.0.0.0` | Network address of the MCP server in SSE mode when run without Docker. Set `127.0.0.1` [behind Caddy](#https-with-caddy-and-cloudflare). Docker ignores it. |
+| `DATA_DIR` | `data/` in the project | Folder with the database and the photos, when run without Docker. Docker ignores it: the container always uses its `data/` volume. |
 | `MCP_PORT` | `8081` | Port of the [MCP server](#mcp-server-ai-agent-access) in SSE mode when run without Docker (the `household-app-mcp` systemd service). Must differ from `APP_PORT`. Docker ignores it: the host port (8091) is set in `docker-compose.yml`. |
 
 Set them in a `.env` file at the project root (copy `.env.example` to start). Both ways of running the app read it: Docker Compose passes the values into the container, and a local run loads the file at startup. A variable already set in your shell takes priority over `.env`.

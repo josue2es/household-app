@@ -8,7 +8,7 @@ Key responsibilities:
   - Marking items as purchased (which increments the popularity counter).
 """
 from datetime import datetime
-from sqlalchemy import or_, func
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import GroceryItem, ActiveShoppingItem
