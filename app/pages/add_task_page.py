@@ -64,12 +64,17 @@ def render(task_id: int | None = None, back: str | None = None):
         }
 
         with ui.card().classes("w-full p-4 gap-3"):
-            name_input = ui.input("Nombre de la tarea").classes("w-full").props("outlined")
+            # Fields get their starting value when they're created, not from
+            # bind_value afterwards: that late change would reach the phone
+            # just after the page connects and can swallow the first typing.
+            name_input = ui.input("Nombre de la tarea", value=state["name"]).classes("w-full").props(
+                "outlined"
+            )
             name_input.bind_value(state, "name")
 
-            desc_input = ui.textarea("Descripción (opcional)").classes("w-full").props(
-                "outlined autogrow"
-            )
+            desc_input = ui.textarea("Descripción (opcional)", value=state["description"]).classes(
+                "w-full"
+            ).props("outlined autogrow")
             desc_input.bind_value(state, "description")
 
             ui.label("Frecuencia").classes("text-sm text-muted mt-2")
