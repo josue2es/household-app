@@ -184,7 +184,49 @@ def remove_from_active_list(db: Session, active_item_id: int) -> None:
 def list_fingerprint(db: Session) -> tuple:
     """Changes whenever the shopping list does (live updates, see app/live.py)."""
     return tuple(
-        row.id for row in db.query(ActiveShoppingItem.id)
+        tuple(row) for row in db.query(ActiveShoppingItem.id, ActiveShoppingItem.note)
         .filter(ActiveShoppingItem.is_purchased.is_(False))
         .order_by(ActiveShoppingItem.id)
     )
+
+
+NOTE_MAX_LENGTH = 100
+
+
+def set_note(db: Session, active_item_id: int, note: str) -> None:
+    """Quantity or details for an item on the list ("2 L, sin lactosa"); empty removes it."""
+    entry = db.get(ActiveShoppingItem, active_item_id)
+    if entry is None or entry.is_purchased:
+        raise ValueError("Ese artículo ya no está en la lista")
+    note = (note or "").strip()
+    if len(note) > NOTE_MAX_LENGTH:
+        raise ValueError(f"La nota puede tener hasta {NOTE_MAX_LENGTH} caracteres")
+    entry.note = note or None
+
+
+def usual_items_not_on_list(db: Session, limit: int = 8) -> list[GroceryItem]:
+    """The most often bought items that aren't on the list now (one-tap suggestions)."""
+    on_list = db.query(ActiveShoppingItem.item_id).filter(ActiveShoppingItem.is_purchased.is_(False))
+    return (
+        db.query(GroceryItem)
+        .filter(GroceryItem.purchase_count > 0, GroceryItem.id.not_in(on_list))
+        .order_by(GroceryItem.purchase_count.desc(), GroceryItem.name)
+        .limit(limit)
+        .all()
+    )
+
+
+def share_text(db: Session, category_order: list[str]) -> str:
+    """The list as a message to send (WhatsApp, ...), one line per category."""
+    by_category: dict[str, list[str]] = {}
+    for entry in get_active_list(db):
+        name = f"{entry.item.name} ({entry.note})" if entry.note else entry.item.name
+        by_category.setdefault(entry.item.category, []).append(name)
+
+    def order(category):
+        return (category_order.index(category) if category in category_order else len(category_order), category)
+
+    lines = ["🛒 Lista de compras"]
+    lines += [f"• {category}: {', '.join(sorted(names, key=str.lower))}"
+              for category, names in sorted(by_category.items(), key=lambda pair: order(pair[0]))]
+    return "\n".join(lines)

@@ -19,10 +19,10 @@ def test_shopping_list_follows_other_phones(open_app, base_url):
     field = ana.get_by_placeholder("Agregar artículo…")
     field.fill("Pan dulce")
     field.press("Enter")
-    expect(rosa.get_by_text("Pan dulce", exact=True)).to_be_visible(timeout=SOON)
+    expect(rosa.locator(".hogar-row", has_text="Pan dulce")).to_be_visible(timeout=SOON)
 
     ana.get_by_text("Leche", exact=True).click()  # bought
-    expect(rosa.get_by_text("Leche", exact=True)).to_have_count(0, timeout=SOON)
+    expect(rosa.locator(".hogar-row", has_text="Leche")).to_have_count(0, timeout=SOON)
     assert_not_reloaded(rosa)
 
 
@@ -39,7 +39,7 @@ def test_an_open_menu_is_not_closed_by_a_redraw(open_app, base_url):
     rosa.wait_for_timeout(6000)  # more than one check
     expect(menu_item).to_be_visible()  # still open...
     rosa.keyboard.press("Escape")
-    expect(rosa.get_by_text("Huevos", exact=True)).to_have_count(0, timeout=SOON)  # ...then it catches up
+    expect(rosa.locator(".hogar-row", has_text="Huevos")).to_have_count(0, timeout=SOON)  # ...then it catches up
 
 
 def test_tasks_follow_other_phones(open_app):

@@ -249,6 +249,8 @@ class ActiveShoppingItem(Base):
     added_at = Column(DateTime, default=datetime.utcnow)
     is_purchased = Column(Boolean, default=False, index=True)
     purchased_at = Column(DateTime, nullable=True)
+    # Quantity or details for this time, e.g. "2 L, sin lactosa" (optional)
+    note = Column(String(100), nullable=True)
 
     item = relationship("GroceryItem", back_populates="shopping_entries")
     added_by = relationship("User", back_populates="shopping_additions")

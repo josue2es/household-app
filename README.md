@@ -127,7 +127,9 @@ A shared shopping list with a smart search field.
 - If you type a name not in the catalog, a dialog asks for its category: tap one and the new item is saved and added.
 - Items are grouped by category on the list, one card per category.
 - Tap the circle or the item's name to mark it as purchased (increments its purchase count for future sorting). A bar with **Deshacer** shows for a few seconds in case it was a mistake.
-- Use the ⋮ menu to remove an item without marking it purchased (also with **Deshacer**).
+- Use the ⋮ menu to add a **note** to an item for this time (*2 L, sin lactosa*), or to remove it without marking it purchased (also with **Deshacer**).
+- **Lo de siempre**: a row of the items bought most often that aren't on the list; tap one to add it.
+- **Compartir** sends the list, by category and with its notes, through the phone's share menu (WhatsApp, Telegram, a message…); on a computer it opens WhatsApp.
 - Tap the 📷 button next to the field to open the phone's camera, take a photo of a product, and let Gemini identify its name and category. A confirmation dialog lets you review/edit both before adding it to the list. Requires `GEMINI_API_KEY` to be configured; without it the button is hidden, and admins see a hint to set it up. If the product can't be identified, a message stays on screen with the reason and a reference code (see [Photo identification problems](#photo-identification-problems)).
 
 #### Categories
@@ -634,7 +636,7 @@ SQLite file: `data/household.db`
 | `check_draws` | The days whose checks have been drawn, so deleting checks never triggers a new draw |
 | `days_off` | The housekeeper's days off (no checks drawn) |
 | `grocery_items` | Item catalog with purchase counts for autocomplete sorting |
-| `active_shopping_items` | Current shopping list (pending and purchased entries) |
+| `active_shopping_list` | Current shopping list (pending and purchased entries), with an optional note per item |
 
 Completed tasks are **never deleted** from `task_logs` — the full history is always queryable. Tasks themselves use soft-delete (`is_active = false`) to preserve the log trail.
 

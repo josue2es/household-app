@@ -4,6 +4,7 @@ Groceries page — Module 2.
 Smart-add input (autocomplete from catalog) + checklist of pending items.
 Category is only asked when adding a brand-new item not already in the catalog.
 """
+import json
 import logging
 import os
 import secrets
@@ -23,6 +24,10 @@ from app.services.grocery_service import (
     undo_purchase,
     remove_from_active_list,
     list_fingerprint,
+    set_note,
+    share_text,
+    usual_items_not_on_list,
+    NOTE_MAX_LENGTH,
 )
 from app.services.vision_service import (
     identify_grocery_from_photo,
@@ -372,27 +377,32 @@ def _category_order(category: str) -> tuple[int, str]:
 
 
 def _render_active_list(catalog: dict, refresh):
-    """Pending items grouped by category, one card per category."""
+    """Suggestions, then the pending items grouped by category, one card per category."""
     with get_db() as db:
         active = get_active_list(db)
         active_data = [
-            (entry.id, entry.item.name, entry.item.category, entry.added_by.name, entry.added_by_user_id)
+            (entry.id, entry.item.name, entry.item.category, entry.added_by.name, entry.added_by_user_id,
+             entry.note)
             for entry in active
         ]
-    catalog["on_list"] = {name.lower() for _, name, _, _, _ in active_data}
+        usual = [item.name for item in usual_items_not_on_list(db)]
+    catalog["on_list"] = {row[1].lower() for row in active_data}
+
+    if usual:
+        _render_suggestions(usual, refresh)
 
     if not active_data:
         empty_state("shopping_basket", "Tu lista está vacía", "Agrega un artículo arriba para comenzar")
         return
 
     count = len(active_data)
-    ui.label(f"{count} artículo{'s' if count != 1 else ''} por comprar").classes(
-        "text-sm text-muted px-1 mt-1"
-    )
+    with ui.row().classes("w-full items-center justify-between no-wrap px-1 mt-1"):
+        ui.label(f"{count} artículo{'s' if count != 1 else ''} por comprar").classes("text-sm text-muted")
+        ui.button("Compartir", icon="share", on_click=_share).props("flat dense color=primary")
 
     by_cat: dict[str, list] = {}
-    for entry_id, name, category, added_by, added_by_id in active_data:
-        by_cat.setdefault(category, []).append((entry_id, name, added_by, added_by_id))
+    for entry_id, name, category, added_by, added_by_id, note in active_data:
+        by_cat.setdefault(category, []).append((entry_id, name, added_by, added_by_id, note))
 
     for category in sorted(by_cat.keys(), key=_category_order):
         with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
@@ -400,11 +410,52 @@ def _render_active_list(catalog: dict, refresh):
                 ui.icon(CATEGORY_ICONS.get(category, "category"), size="18px").classes("text-primary")
                 ui.label(category).classes("text-sm font-semibold flex-1")
                 ui.label(str(len(by_cat[category]))).classes("text-xs text-muted")
-            for entry_id, name, added_by, added_by_id in by_cat[category]:
-                _render_grocery_row(entry_id, name, added_by, added_by_id, refresh)
+            for entry_id, name, added_by, added_by_id, note in by_cat[category]:
+                _render_grocery_row(entry_id, name, added_by, added_by_id, note, refresh)
 
 
-def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: int, refresh):
+def _render_suggestions(names: list[str], refresh):
+    """The usual items that aren't on the list: one tap adds them."""
+    ui.label("Lo de siempre").classes("text-xs font-semibold text-muted px-1 -mb-1")
+    with ui.element("div").classes("hogar-chip-scroll"):
+        for name in names:
+            ui.chip(name, icon="add", on_click=lambda n=name: _quick_add(n, refresh)).props(
+                "clickable outline color=primary"
+            )
+
+
+def _quick_add(name: str, refresh):
+    user_id = auth.current_user_id()
+    if user_id is None:
+        ui.navigate.to("/login")
+        return
+    with get_db() as db:
+        entry_id = add_to_active_list(db, item_name=name, user_id=user_id).id
+    refresh()
+
+    def take_back():
+        with get_db() as db:
+            remove_from_active_list(db, entry_id)
+        refresh()
+
+    undo_snackbar(f"«{name}» agregado", take_back)
+
+
+def _share():
+    """Send the list with the phone's share sheet, or WhatsApp where there's none (computers)."""
+    with get_db() as db:
+        text = share_text(db, CATEGORIES)
+    ui.run_javascript(f"""
+        const text = {json.dumps(text)};
+        if (navigator.share) {{
+            navigator.share({{text}}).catch(() => {{}});
+        }} else {{
+            window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+        }}
+    """)
+
+
+def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: int, note: str | None, refresh):
     """One item: tap the circle or the name to mark it as bought."""
     with ui.element("div").classes("hogar-row"):
         ui.button(
@@ -416,14 +467,46 @@ def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: in
             "click", lambda: _on_purchased(entry_id, name, refresh)
         ):
             ui.label(name).classes("font-medium")
+            if note:
+                ui.label(note).classes("text-sm text-primary font-medium")
             ui.label(f"agregado por {added_by}").classes("text-xs text-muted")
 
-        with ui.button(icon="more_vert").props("flat round dense color=grey-7"):
+        with ui.button(icon="more_vert").props("flat round dense color=grey-7 aria-label='Opciones'"):
             with ui.menu():
                 ui.menu_item(
-                    "Quitar de la lista (no se compró)",
-                    on_click=lambda: _on_removed(entry_id, name, added_by_id, refresh),
+                    "Cambiar nota" if note else "Agregar nota (cantidad, marca…)",
+                    on_click=lambda: _note_dialog(entry_id, name, note, refresh),
                 ).props("dense")
+                ui.menu_item(
+                    "Quitar de la lista (no se compró)",
+                    on_click=lambda: _on_removed(entry_id, name, added_by_id, note, refresh),
+                ).props("dense")
+
+
+def _note_dialog(entry_id: int, name: str, note: str | None, refresh):
+    with ui.dialog() as dialog, ui.card().classes("w-80 p-5 gap-3"):
+        ui.label(f"Nota para «{name}»").classes("text-base font-semibold")
+        field = (
+            ui.input(value=note or "", placeholder="Ej.: 2 L, sin lactosa")
+            .classes("w-full")
+            .props(f"outlined autofocus maxlength={NOTE_MAX_LENGTH} counter")
+        )
+
+        def save():
+            try:
+                with get_db() as db:
+                    set_note(db, entry_id, field.value or "")
+            except ValueError as e:
+                show_error(str(e))
+                return
+            dialog.close()
+            refresh()
+
+        field.on("keydown.enter", save)
+        with ui.row().classes("w-full gap-2 mt-1"):
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=grey-7")
+            ui.button("Guardar", on_click=save).classes("flex-1").props("color=primary")
+    dialog.open()
 
 
 def _on_purchased(entry_id: int, name: str, refresh):
@@ -439,7 +522,7 @@ def _undo_purchase(entry_id: int, refresh):
     refresh()
 
 
-def _on_removed(entry_id: int, name: str, added_by_id: int, refresh):
+def _on_removed(entry_id: int, name: str, added_by_id: int, note: str | None, refresh):
     with get_db() as db:
         remove_from_active_list(db, entry_id)
     refresh()
@@ -447,7 +530,9 @@ def _on_removed(entry_id: int, name: str, added_by_id: int, refresh):
     def put_back():
         # Re-adding by name finds the catalog item, so its category is kept.
         with get_db() as db:
-            add_to_active_list(db, item_name=name, user_id=added_by_id)
+            entry = add_to_active_list(db, item_name=name, user_id=added_by_id)
+            if note:
+                set_note(db, entry.id, note)
         refresh()
 
     undo_snackbar(f"«{name}» quitado de la lista", put_back)

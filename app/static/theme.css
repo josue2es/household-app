@@ -310,3 +310,18 @@ body {
   padding: 4px 6px;
   border-bottom: 1px solid var(--hogar-border);
 }
+
+/* ---------- A row of chips that scrolls sideways ("Lo de siempre") ---------- */
+
+.hogar-chip-scroll {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  scrollbar-width: none;
+}
+
+.hogar-chip-scroll::-webkit-scrollbar { display: none; }
+
+.hogar-chip-scroll .q-chip { flex-shrink: 0; margin: 0; }

@@ -1,4 +1,6 @@
 """The shopping list: adding, buying, undoing and suggestions."""
+import pytest
+
 from app.database import get_db
 from app.models import ActiveShoppingItem, GroceryItem
 from app.services import grocery_service as gs
@@ -87,3 +89,40 @@ def test_suggestions_most_bought_first(users):
     with get_db() as db:
         assert [i.name for i in gs.search_suggestions(db)] == ["Tortillas", "Tostadas", "Tomates"]
         assert [i.name for i in gs.search_suggestions(db, "tom")] == ["Tomates"]
+
+
+def test_notes(users):
+    entry = add("Leche", users["housekeeper"])
+    with get_db() as db:
+        gs.set_note(db, entry, "  2 L, sin lactosa ")
+    with get_db() as db:
+        assert db.get(ActiveShoppingItem, entry).note == "2 L, sin lactosa"
+        gs.set_note(db, entry, "")
+    with get_db() as db:
+        assert db.get(ActiveShoppingItem, entry).note is None
+    with pytest.raises(ValueError, match="hasta"):
+        with get_db() as db:
+            gs.set_note(db, entry, "x" * 101)
+
+
+def test_usual_items_not_on_the_list(users):
+    with get_db() as db:
+        db.add_all([GroceryItem(name="Tortillas", category="Despensa", purchase_count=30),
+                    GroceryItem(name="Leche", category="Carnes y Lácteos", purchase_count=20),
+                    GroceryItem(name="Velas", category="Otros", purchase_count=0)])  # never bought
+    add("Leche", users["housekeeper"])
+    with get_db() as db:
+        assert [i.name for i in gs.usual_items_not_on_list(db)] == ["Tortillas"]
+
+
+def test_share_text(users):
+    add("Tomates", users["housekeeper"], "Frescos")
+    leche = add("Leche", users["housekeeper"], "Carnes y Lácteos")
+    add("Huevos", users["housekeeper"], "Carnes y Lácteos")
+    with get_db() as db:
+        gs.set_note(db, leche, "2 L")
+    with get_db() as db:
+        text = gs.share_text(db, gs.CATEGORIES)
+    assert text == ("🛒 Lista de compras\n"
+                    "• Frescos: Tomates\n"
+                    "• Carnes y Lácteos: Huevos, Leche (2 L)")
