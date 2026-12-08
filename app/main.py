@@ -144,8 +144,10 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 # Libraries keep the default level (warnings and errors only).
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("household").setLevel(logging.INFO)
+# One line per database migration applied at startup ("Running upgrade 0001 -> 0002").
+logging.getLogger("alembic.runtime.migration").setLevel(logging.INFO)
 
-init_db()  # Create tables if missing
+init_db()  # Create the tables, or apply new migrations (app/migrations/)
 pwa.setup()  # Installable app: manifest, service worker, install banner
 theme.setup()  # Colors, font, rounded cards and buttons (app/theme.py)
 

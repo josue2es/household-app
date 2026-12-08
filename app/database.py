@@ -75,33 +75,11 @@ def get_db():
 
 
 def init_db():
-    """Create all tables defined in models.py. Safe to run multiple times."""
-    # Import models here so SQLAlchemy "sees" them before creating tables.
-    # (Avoiding circular imports is why we do it here, not at the top.)
-    from app import models  # noqa: F401
-    Base.metadata.create_all(bind=engine)
-    _add_missing_columns()
+    """
+    Create the tables, or bring an existing database up to date. Safe to run
+    every time the app starts: it only applies the migrations
+    (app/migrations/versions/) the database doesn't have yet.
+    """
+    from app.migrations import upgrade_database
+    upgrade_database()
     print(f"✓ Database ready at {DB_PATH}")
-
-
-def _add_missing_columns():
-    """
-    Add columns that were added to a model after its table was created.
-
-    create_all() creates missing tables but never changes existing ones,
-    so a database created by an older version of the app needs this.
-    """
-    with engine.begin() as conn:
-        user_columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(users)")}
-        if "role" not in user_columns:
-            # Users from before roles existed ran the whole household: they
-            # become admins, so nobody loses access.
-            conn.exec_driver_sql(
-                "ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'admin'"
-            )
-            print("✓ Added users.role (existing users are now admins)")
-        if "is_active" not in user_columns:
-            conn.exec_driver_sql(
-                "ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"
-            )
-            print("✓ Added users.is_active")

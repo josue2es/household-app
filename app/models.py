@@ -44,7 +44,7 @@ class User(Base):
     password_hash = Column(String(200), nullable=False)
     avatar_color = Column(String(20), default="blue")  # for UI badges
     # One of ROLES. Users that existed before roles were added became admins
-    # (see _add_missing_columns in database.py).
+    # (see the baseline migration, app/migrations/versions/0001_baseline.py).
     role = Column(String(20), nullable=False, default=ROLE_HOUSEKEEPER)
     # Deactivated users can't log in, but their history is kept.
     is_active = Column(Boolean, nullable=False, default=True)

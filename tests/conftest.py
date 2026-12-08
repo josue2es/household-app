@@ -29,13 +29,24 @@ def fast_password_hashing(monkeypatch):
     monkeypatch.setattr(bcrypt, "gensalt", lambda rounds=4, prefix=b"2b": real_gensalt(rounds, prefix))
 
 
-@pytest.fixture(autouse=True)
-def fresh_db():
-    """A new, empty database (and no photos) for every test."""
+@pytest.fixture(scope="session")
+def empty_database_file(tmp_path_factory):
+    """An empty, fully migrated database, made once and copied for each test (fast)."""
     database.engine.dispose()
     database.DB_PATH.unlink(missing_ok=True)
-    shutil.rmtree(database.PHOTOS_DIR, ignore_errors=True)
     init_db()
+    database.engine.dispose()
+    template = tmp_path_factory.mktemp("template") / "household.db"
+    shutil.copy(database.DB_PATH, template)
+    return template
+
+
+@pytest.fixture(autouse=True)
+def fresh_db(empty_database_file):
+    """A new, empty database (and no photos) for every test."""
+    database.engine.dispose()
+    shutil.copy(empty_database_file, database.DB_PATH)
+    shutil.rmtree(database.PHOTOS_DIR, ignore_errors=True)
     yield
     database.engine.dispose()
 

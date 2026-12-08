@@ -131,7 +131,7 @@ A shared shopping list with a smart search field.
 | Layer | Technology |
 |---|---|
 | UI framework | [NiceGUI](https://nicegui.io/) 3 (Python, renders Quasar/Vue in the browser) |
-| ORM | SQLAlchemy 2.1 |
+| ORM | SQLAlchemy 2.1, with [Alembic](https://alembic.sqlalchemy.org/) migrations (`app/migrations/`) |
 | Database | SQLite (single file at `data/household.db`) |
 | Auth | bcrypt password hashing + NiceGUI browser session storage |
 | Vision AI | Google Gemini API (`gemini-3-pro-preview`) — identifies grocery items from a photo |
@@ -587,7 +587,15 @@ Completed tasks are **never deleted** from `task_logs` — the full history is a
 
 Task photos are files in `data/photos/` (the database stores their paths), so back up the whole `data/` folder, not just `household.db`.
 
-New tables are created automatically on startup, and columns added in newer versions (such as `users.role`) are added to an existing database by `_add_missing_columns()` in `app/database.py`. Your data is kept.
+The tables are created, and kept up to date, by **migrations**: small numbered scripts in `app/migrations/versions/`, one per change to the tables. Every time the app starts it applies the ones the database doesn't have yet (the log shows a `Running upgrade …` line for each), so updating the app updates the database too and your data is kept. Databases from before migrations existed are brought up to date by the first one.
+
+When you change a model in `app/models.py`, add a migration for it and read what it generated (autogenerate is a first draft):
+
+```bash
+uv run alembic -c app/migrations/alembic.ini revision --autogenerate -m "add a note to shopping items"
+```
+
+`tests/test_migrations.py` fails if `models.py` and the migrations disagree, so a forgotten migration is caught by the tests.
 
 To reset the database (start fresh):
 
