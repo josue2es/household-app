@@ -53,3 +53,36 @@ def test_share_the_list(open_app, base_url):
         "• Frescos: Tomates",
         "• Carnes y Lácteos: Huevos, Leche",
     ]
+
+
+FAKE_SPEECH = """
+window.SpeechRecognition = class {
+  start() {
+    setTimeout(() => {
+      this.onresult({results: [[{transcript: 'leche, mantequilla y pan dulce'}]]});
+      this.onend();
+    }, 100);
+  }
+};
+"""
+
+
+def test_dictate_several_items(open_app, base_url):
+    page = open_app("Rosa")
+    page.context.add_init_script(FAKE_SPEECH)  # a test can't speak to the microphone
+    open_page(page, base_url + "/groceries")
+    page.get_by_role("button", name="Dictar artículos").click()
+
+    bar = page.locator(".hogar-snackbar")
+    expect(bar).to_contain_text("Agregado: Mantequilla y Pan dulce")  # Leche was already there
+    expect(bar).to_contain_text("lo nuevo quedó en Otros")            # no Gemini in the tests
+    expect(page.locator(".q-card", has_text="Otros")).to_contain_text("Mantequilla")
+    expect(page.locator(".q-card", has_text="Panadería")).to_contain_text("Pan dulce")
+
+    page.locator(".hogar-row", has_text="Mantequilla").get_by_role("button", name="Opciones").click()
+    page.get_by_text("Cambiar categoría").click()
+    page.locator(".q-dialog").get_by_role("button", name="Carnes y Lácteos").click()
+    expect(page.locator(".q-dialog")).to_have_count(0)
+    expect(page.locator(".q-card", has_text="Carnes y Lácteos")).to_contain_text("Mantequilla")
+    expect(page.locator(".q-card", has_text="Otros")).to_have_count(0)
+

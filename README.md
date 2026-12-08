@@ -124,10 +124,11 @@ A shared shopping list with a smart search field.
 
 - Type to search items already in the catalog (autocomplete). The catalog is sorted by how often each item has been purchased, so frequently bought items appear first.
 - Press **+** or the keyboard's Enter key to add the item. Items already on the list aren't added twice.
-- If you type a name not in the catalog, a dialog asks for its category: tap one and the new item is saved and added.
+- If you type a name not in the catalog, Gemini guesses its category and the item is added right away; the bar that confirms it has **Cambiar** in case the guess is wrong. Without `GEMINI_API_KEY` (or if Gemini fails), a dialog asks for the category instead.
+- **Dictate** with the 🎤 in the field (on phones and browsers that recognize speech; it needs HTTPS): say *«leche, huevos y tortillas»* and each one is added. New items get Gemini's category, or *Otros* without it.
 - Items are grouped by category on the list, one card per category.
 - Tap the circle or the item's name to mark it as purchased (increments its purchase count for future sorting). A bar with **Deshacer** shows for a few seconds in case it was a mistake.
-- Use the ⋮ menu to add a **note** to an item for this time (*2 L, sin lactosa*), or to remove it without marking it purchased (also with **Deshacer**).
+- Use the ⋮ menu to add a **note** to an item for this time (*2 L, sin lactosa*), to change its category, or to remove it without marking it purchased (also with **Deshacer**).
 - **Lo de siempre**: a row of the items bought most often that aren't on the list; tap one to add it.
 - **Compartir** sends the list, by category and with its notes, through the phone's share menu (WhatsApp, Telegram, a message…); on a computer it opens WhatsApp.
 - Tap the 📷 button next to the field to open the phone's camera, take a photo of a product, and let Gemini identify its name and category. A confirmation dialog lets you review/edit both before adding it to the list. Requires `GEMINI_API_KEY` to be configured; without it the button is hidden, and admins see a hint to set it up. If the product can't be identified, a message stays on screen with the reason and a reference code (see [Photo identification problems](#photo-identification-problems)).
@@ -350,7 +351,7 @@ Neither touches your real `data/` folder.
 |---|---|---|
 | `STORAGE_SECRET` | `dev-secret-change-me` | Secret used to sign NiceGUI browser sessions. **Change this in production.** |
 | `MCP_API_KEY` | *(none)* | Bearer token required to connect to the [MCP server](#mcp-server-ai-agent-access) when it runs in SSE mode (Docker/VPS). Leave unset to run it unauthenticated; it then only accepts requests addressed to `localhost`, so remote clients can't connect. |
-| `GEMINI_API_KEY` | *(none)* | Google Gemini API key used for the "Identificar con foto" grocery feature. Get one at [aistudio.google.com](https://aistudio.google.com/). If unset, the photo button is disabled. |
+| `GEMINI_API_KEY` | *(none)* | Google Gemini API key used to identify grocery items from a photo and to guess the category of new items. Get one at [aistudio.google.com](https://aistudio.google.com/). If unset, the photo button is disabled. |
 | `GEMINI_MODEL` | `gemini-3-pro-preview` | Gemini model used to identify products from photos. |
 | `APP_HOST` | `0.0.0.0` | Network address the web app listens on when run without Docker. `0.0.0.0` accepts connections from other devices (e.g. your phone on the same Wi-Fi); `127.0.0.1` accepts only this machine, which is what you want [behind Caddy](#https-with-caddy-and-cloudflare). Docker ignores it. |
 | `APP_PORT` | `8080` | Port the web app listens on when run without Docker (locally with `uv run python -m app.main`, or as a [systemd service](#as-a-systemd-service-linux-no-docker)). Docker ignores it: the container always uses 8080 inside, and the host port (8090) is set in `docker-compose.yml`. |

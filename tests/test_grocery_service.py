@@ -126,3 +126,24 @@ def test_share_text(users):
     assert text == ("🛒 Lista de compras\n"
                     "• Frescos: Tomates\n"
                     "• Carnes y Lácteos: Huevos, Leche (2 L)")
+
+
+@pytest.mark.parametrize("said, items", [
+    ("leche, huevos y pan dulce", ["Leche", "Huevos", "Pan dulce"]),
+    ("Agrega tortillas y aguacates.", ["Tortillas", "Aguacates"]),
+    ("necesitamos café e hilo dental", ["Café", "Hilo dental"]),
+    ("jabón; jabón", ["Jabón"]),
+    ("", []),
+])
+def test_split_spoken_list(said, items):
+    assert gs.split_spoken_list(said) == items
+
+
+def test_change_an_items_category(users):
+    add("Velas", users["housekeeper"], "Otros")
+    with get_db() as db:
+        gs.set_item_category(db, "velas", "Limpieza del Hogar")
+    assert item("Velas")[1] == "Limpieza del Hogar"
+    with pytest.raises(ValueError):
+        with get_db() as db:
+            gs.set_item_category(db, "Velas", "Juguetes")

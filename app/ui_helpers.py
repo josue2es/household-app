@@ -187,11 +187,13 @@ def show_success(msg: str):
     ui.notify(msg, type="positive", position="top")
 
 
-def undo_snackbar(message: str, on_undo: Callable[[], None], seconds: float = 6) -> None:
+def undo_snackbar(message: str, on_undo: Callable[[], None], seconds: float = 6,
+                  action: str = "Deshacer") -> None:
     """
     A dark bar above the bottom nav with a "Deshacer" button, shown for a few
     seconds after an action that's easy to do by mistake (completing a task,
     marking an item as bought). A new one replaces the previous one.
+    `action` changes the button's label (e.g. "Cambiar").
 
     It's added to the page layout, not to the current container, so it
     survives the page content being refreshed.
@@ -208,7 +210,7 @@ def undo_snackbar(message: str, on_undo: Callable[[], None], seconds: float = 6)
                 bar.delete()
                 on_undo()
 
-            ui.button("Deshacer", on_click=undo).props("flat dense color=amber-4 padding='6px 12px'")
+            ui.button(action, on_click=undo).props("flat dense color=amber-4 padding='6px 12px'")
 
         def hide():
             if not bar.is_deleted:

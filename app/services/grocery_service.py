@@ -7,6 +7,7 @@ Key responsibilities:
   - Adding items to the active list (creating new GroceryItem rows when needed).
   - Marking items as purchased (which increments the popularity counter).
 """
+import re
 from datetime import datetime
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -230,3 +231,37 @@ def share_text(db: Session, category_order: list[str]) -> str:
     lines += [f"• {category}: {', '.join(sorted(names, key=str.lower))}"
               for category, names in sorted(by_category.items(), key=lambda pair: order(pair[0]))]
     return "\n".join(lines)
+
+
+def set_item_category(db: Session, item_name: str, category: str) -> None:
+    """Move a catalog item to another category (the ⋮ menu's "Cambiar categoría")."""
+    if category not in CATEGORIES:
+        raise ValueError("Categoría no válida")
+    item = db.query(GroceryItem).filter(func.lower(GroceryItem.name) == item_name.strip().lower()).first()
+    if item is None:
+        raise ValueError("Ese artículo no está en el catálogo")
+    item.category = category
+
+
+# Words people start with when they dictate ("agrega leche y huevos")
+_SPOKEN_PREFIX = re.compile(
+    r"^\s*(agrega(r|me)?|añade|añadir|pon(er|me)?|anota(r)?|compra(r)?|necesito|necesitamos|"
+    r"hay que comprar|falta(n)?)\b[\s:,]*",
+    re.IGNORECASE,
+)
+_SPOKEN_SEPARATORS = re.compile(r"\s*(?:,|;|\.|\by\b|\be\b|\btambién\b|\bademás\b)\s*", re.IGNORECASE)
+
+
+def split_spoken_list(text: str) -> list[str]:
+    """
+    Turn what someone said into item names:
+    "Agrega leche, huevos y pan dulce" -> ["Leche", "Huevos", "Pan dulce"].
+    """
+    text = _SPOKEN_PREFIX.sub("", text or "")
+    items, seen = [], set()
+    for part in _SPOKEN_SEPARATORS.split(text):
+        part = part.strip(" .")
+        if part and part.lower() not in seen:
+            seen.add(part.lower())
+            items.append(part[0].upper() + part[1:])
+    return items
