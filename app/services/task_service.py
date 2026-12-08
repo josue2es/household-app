@@ -411,6 +411,13 @@ def update_task(
     return task
 
 
+def tasks_due_on(db: Session, day: date, for_user_id: int | None = None) -> list[Task]:
+    """Fixed-day tasks due on `day`, by name (the weekly view). See _active_tasks for `for_user_id`."""
+    due = [t for t in _active_tasks(db, for_user_id)
+           if t.frequency_type in SPECIFIC_DATE_TYPES and is_task_due_today(t, day)]
+    return sorted(due, key=lambda t: t.name.lower())
+
+
 def get_active_tasks(db: Session) -> list[Task]:
     """Every active task, by name (the admin's "Todas las tareas" page)."""
     return db.query(Task).filter(Task.is_active.is_(True)).order_by(func.lower(Task.name)).all()

@@ -184,3 +184,18 @@ def test_completed_list_follows_the_same_rule(users):
 def test_frequency_labels(frequency_type, config, plain, detailed):
     assert ts.frequency_label(frequency_type, config) == plain
     assert ts.frequency_label(frequency_type, config, detailed=True) == detailed
+
+
+def test_tasks_due_on_each_day_of_the_week(users):
+    monday = date(2026, 12, 7)
+    make_task("Barrer")                                            # every day
+    make_task("Planchar", "weekly", {"weekday": 2})                # Wednesdays
+    make_task("Dentista", "once", {"date": "2026-12-11"})          # that Friday only
+    make_task("Refrigerador", "weekly_any")                        # flexible: not on a day
+    make_task("Pagar la luz", assigned_to_user_id=users["admin"])  # not Rosa's
+    with get_db() as db:
+        week = {(monday + timedelta(days=i)).strftime("%a"): [t.name for t in ts.tasks_due_on(
+            db, monday + timedelta(days=i), users["housekeeper"])] for i in range(7)}
+    assert week["Mon"] == ["Barrer"]
+    assert week["Wed"] == ["Barrer", "Planchar"]
+    assert week["Fri"] == ["Barrer", "Dentista"]

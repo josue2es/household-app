@@ -25,6 +25,8 @@ Track recurring and one-off household tasks. The dashboard shows only what is du
 
 At the top, a card greets the user and shows how much of today's work is done (e.g. `2/6`; tasks without a fixed day are counted apart).
 
+**Hoy | Semana** at the top switches to the next 7 days: the daily chores once, then each day's other fixed-day tasks (days off marked), and when each flexible task is due. Tasks are ticked off in **Hoy**.
+
 Tap the circle to complete a task. A bar with **Deshacer** shows for a few seconds in case it was a mistake. Completed tasks are folded under **Completadas hoy** at the bottom; open it to see who did each one and when, and to reactivate one (↶).
 
 Above them, **Con foto de comprobación** lists the day's [photo tasks](#daily-photo-checks): these are completed by taking a photo instead of tapping the circle.

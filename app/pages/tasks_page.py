@@ -1,11 +1,11 @@
 """Tasks dashboard."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from nicegui import ui, run
 
 from app import auth
 from app.database import get_db
 from app.live import LiveView
-from app.services.day_off_service import is_day_off
+from app.services.day_off_service import days_off_between, is_day_off
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, local_time, show_error,
@@ -33,20 +33,29 @@ from app.services.task_service import (
     get_completion_on,
     tasks_fingerprint,
     frequency_label,
+    tasks_due_on,
 )
 
 
 def render(user: dict):
     today = datetime.now(LOCAL_TZ).date()
-    with mobile_layout("Tareas de hoy", active_tab="tasks", subtitle=format_day(today).capitalize()):
-        # Kept across refreshes, so an opened "Completadas" list stays open.
-        view = {"show_done": False}
+    with mobile_layout("Tareas", active_tab="tasks", subtitle=format_day(today).capitalize()):
+        # Kept across refreshes: today or the week, and whether the
+        # "Completadas" list is open.
+        view = {"mode": "today", "show_done": False}
 
         # Defined inside render(), not at module level: a module-level
         # refreshable would refresh the page of everyone who has it open.
         @ui.refreshable
         def content():
-            _build_page(user, view, refresh)
+            ui.toggle({"today": "Hoy", "week": "Semana"}, value=view["mode"],
+                      on_change=lambda e: (view.update(mode=e.value), refresh())).props(
+                "spread no-caps unelevated rounded toggle-color=primary color=white text-color=grey-8"
+            ).classes("w-full hogar-toggle")
+            if view["mode"] == "week":
+                _build_week(user)
+            else:
+                _build_page(user, view, refresh)
 
         def refresh():
             live.refresh()
@@ -106,9 +115,7 @@ def _build_page(user: dict, view: dict, refresh):
     for_user = user["id"] if is_housekeeper else None
 
     def assignee(task) -> str | None:
-        if task.assigned_to is None:
-            return None
-        return "Para ti" if task.assigned_to_user_id == user["id"] else task.assigned_to.name
+        return _assignee_label(task, user)
 
     with get_db() as db:
         pending = get_pending_tasks_today(db, for_user)
@@ -205,6 +212,100 @@ def _build_page(user: dict, view: dict, refresh):
         ui.button("Administrar tareas", icon="tune", on_click=lambda: ui.navigate.to("/tasks/all")).props(
             "flat color=primary"
         ).classes("self-center mt-1")
+
+
+def _assignee_label(task, user: dict) -> str | None:
+    """'Para ti', someone's name, or None for an unassigned task."""
+    if task.assigned_to is None:
+        return None
+    return "Para ti" if task.assigned_to_user_id == user["id"] else task.assigned_to.name
+
+
+def _build_week(user: dict):
+    """The next 7 days: each day's fixed-day tasks, days off, and the flexible tasks' deadlines."""
+    today = datetime.now(LOCAL_TZ).date()
+    days = [today + timedelta(days=i) for i in range(7)]
+    for_user = user["id"] if user["role"] == ROLE_HOUSEKEEPER else None
+
+    with get_db() as db:
+        days_off = days_off_between(db, days[0], days[-1])
+        done_today = {task.id for task, _ in get_completed_tasks_for_today(db, for_user)}
+        # Daily tasks are the same every day: listed once, so each day shows what's special
+        everyday = [(t.name, _assignee_label(t, user)) for t in tasks_due_on(db, today, for_user)
+                    if t.frequency_type == "daily"]
+        plan = [
+            (day, [(t.id, t.name, frequency_label(t.frequency_type, t.frequency_config, detailed=True),
+                    _assignee_label(t, user)) for t in tasks_due_on(db, day, for_user)
+                   if t.frequency_type != "daily"])
+            for day in days
+        ]
+        flexible = [t for t in get_pending_tasks_today(db, for_user) if t.frequency_type in FLEXIBLE_TYPES]
+        urgency = get_flexible_urgency(db, flexible, today)
+        deadlines = [
+            (t.name, urgency.get(t.id, (None, False)), _assignee_label(t, user))
+            for t in flexible
+        ]
+
+    ui.label("Lo que viene en los próximos 7 días. Para marcar tareas, vuelve a «Hoy».").classes(
+        "text-xs text-muted px-1"
+    )
+    if everyday:
+        with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+            with ui.row().classes("w-full items-center gap-2 px-4 pt-3 pb-1 no-wrap"):
+                ui.icon("repeat", size="18px").classes("text-primary")
+                ui.label("Todos los días").classes("text-sm font-semibold flex-1")
+                ui.label(str(len(everyday))).classes("text-xs text-muted")
+            with ui.row().classes("gap-1 flex-wrap px-4 pb-3 pt-1"):
+                for name, assignee in everyday:
+                    pill(f"{name} · {assignee}" if assignee else name)
+    for day, tasks in plan:
+        _week_day_card(day, today, tasks, day in days_off, done_today)
+
+    if deadlines:
+        section_title("Sin día fijo", len(deadlines))
+        with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+            for name, (days_remaining, is_overdue), assignee in deadlines:
+                with ui.element("div").classes("hogar-row"):
+                    ui.icon("event_available", size="22px").classes("text-muted mx-1")
+                    with ui.column().classes("gap-1 flex-1 min-w-0"):
+                        ui.label(name).classes("font-medium leading-snug")
+                        with ui.row().classes("gap-1 flex-wrap"):
+                            if is_overdue:
+                                pill("Atrasado", "danger", icon="schedule")
+                            elif days_remaining is not None:
+                                due = today + timedelta(days=days_remaining)
+                                tone = "warning" if days_remaining <= 3 else "neutral"
+                                pill("Vence hoy" if due == today else f"Vence el {format_day(due)}", tone)
+                            if assignee:
+                                pill(assignee, "info", icon="person")
+
+
+def _week_day_card(day, today, tasks: list, day_off: bool, done_today: set[int]):
+    if day == today:
+        title = f"Hoy · {format_day(day)}"
+    elif day == today + timedelta(days=1):
+        title = f"Mañana · {format_day(day)}"
+    else:
+        title = format_day(day).capitalize()
+    with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+        with ui.row().classes("w-full items-center gap-2 px-4 pt-3 pb-1 no-wrap"):
+            ui.label(title).classes("text-sm font-semibold flex-1")
+            if day_off:
+                pill("Día libre", "info", icon="beach_access")
+            elif tasks:
+                ui.label(str(len(tasks))).classes("text-xs text-muted")
+        if not tasks and not day_off:
+            ui.label("Solo las tareas diarias").classes("text-sm text-muted px-4 pb-3")
+        for task_id, name, frequency, assignee in tasks:
+            done = day == today and task_id in done_today
+            with ui.element("div").classes("hogar-row").style("min-height: 44px"):
+                ui.icon("check_circle" if done else "radio_button_unchecked", size="20px").classes(
+                    ("text-positive" if done else "text-gray-300") + " mx-1"
+                )
+                ui.label(name).classes("flex-1 min-w-0" + (" line-through text-muted" if done else ""))
+                if assignee:
+                    pill(assignee, "info")
+                pill(frequency)
 
 
 def _render_progress(name: str, done: int, total: int, flexible_left: int):

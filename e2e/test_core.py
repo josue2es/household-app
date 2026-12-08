@@ -184,3 +184,16 @@ def test_too_many_wrong_passwords_lock_the_login(open_app):
     page.locator("input[type=password]").fill("secret123")
     page.locator("input[type=password]").press("Enter")
     page.wait_for_url("**/review")
+
+
+def test_week_view(open_app):
+    page = open_app("Rosa")
+    page.get_by_role("button", name="Semana").click()
+    expect(page.get_by_text("Lo que viene en los próximos 7 días")).to_be_visible()
+    everyday = page.locator(".q-card", has_text="Todos los días")
+    expect(everyday).to_contain_text("Barrer y trapear la sala")
+    expect(page.locator(".q-card", has_text="Mañana")).to_contain_text("Solo las tareas diarias")
+    expect(page.locator(".hogar-row", has_text="Limpiar refrigerador").get_by_text("Vence")).to_be_visible()
+
+    page.get_by_role("button", name="Hoy", exact=True).click()
+    expect(page.locator(".q-circular-progress")).to_be_visible()
