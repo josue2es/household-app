@@ -327,6 +327,9 @@ Neither touches your real `data/` folder.
 | `APP_PORT` | `8080` | Port the web app listens on when run without Docker (locally with `uv run python -m app.main`, or as a [systemd service](#as-a-systemd-service-linux-no-docker)). Docker ignores it: the container always uses 8080 inside, and the host port (8090) is set in `docker-compose.yml`. |
 | `MCP_HOST` | `0.0.0.0` | Network address of the MCP server in SSE mode when run without Docker. Set `127.0.0.1` [behind Caddy](#https-with-caddy-and-cloudflare). Docker ignores it. |
 | `DATA_DIR` | `data/` in the project | Folder with the database and the photos, when run without Docker. Docker ignores it: the container always uses its `data/` volume. |
+| `BACKUP_DIR` | `data/backups` | Folder for the [nightly backups](#backups). With Docker, mount a folder and set it in `docker-compose.yml`. |
+| `BACKUP_KEEP` | `14` | How many nightly database copies to keep. |
+| `BACKUP_HOUR` | `3` | Local hour (0–23) of the nightly backup. |
 | `MCP_PORT` | `8081` | Port of the [MCP server](#mcp-server-ai-agent-access) in SSE mode when run without Docker (the `household-app-mcp` systemd service). Must differ from `APP_PORT`. Docker ignores it: the host port (8091) is set in `docker-compose.yml`. |
 
 Set them in a `.env` file at the project root (copy `.env.example` to start). Both ways of running the app read it: Docker Compose passes the values into the container, and a local run loads the file at startup. A variable already set in your shell takes priority over `.env`.
@@ -337,6 +340,28 @@ MCP_API_KEY=some-long-random-string
 GEMINI_API_KEY=your-gemini-api-key
 APP_PORT=8085
 ```
+
+### Backups
+
+Every night (at `BACKUP_HOUR`, 3 a.m. by default) the app saves a backup in `BACKUP_DIR`:
+
+- `household-YYYY-MM-DD-HHMM.db`: a complete copy of the database, taken safely even while the app is in use. The newest 14 are kept (`BACKUP_KEEP`).
+- `photos/`: the task photos. New ones are added each night; photos deleted from the app stay in the backup.
+
+If the server is off at that hour, the backup runs as soon as it starts again. To make one right now:
+
+```bash
+uv run python -m app.backup                           # without Docker
+docker compose exec household-app python -m app.backup  # with Docker
+```
+
+**Keep a copy somewhere else.** By default the backups are in `data/backups`, on the same disk as the data: that protects against mistakes and a damaged database, but not against losing the disk or the server. Point `BACKUP_DIR` to another disk or a NAS, or copy the folder off the server every night, for example to cloud storage with [rclone](https://rclone.org/) (`crontab -e` on the server):
+
+```
+30 3 * * * rclone copy /path/to/household-app/data/backups my-cloud:household-backups
+```
+
+**To restore** a backup: stop the app, copy the chosen `household-….db` over `data/household.db`, copy `photos/` back into `data/photos/`, and start the app again. Do a test restore once (on another computer, or in a copy of the project folder) so you know it works before you need it.
 
 ### Timezone
 

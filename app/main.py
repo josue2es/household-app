@@ -17,6 +17,7 @@ from nicegui import ui, run, app as nicegui_app
 
 from app.database import get_db, init_db
 from app import auth, pwa, theme
+from app.backup import nightly_backup
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, TaskCheck
 from app.services.check_service import KIND_PHOTO, purge_stale_checks
 from app.services.photo_service import photo_file
@@ -144,8 +145,11 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 # Libraries keep the default level (warnings and errors only).
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("household").setLevel(logging.INFO)
-# One line per database migration applied at startup ("Running upgrade 0001 -> 0002").
-logging.getLogger("alembic.runtime.migration").setLevel(logging.INFO)
+# One line per database migration applied at startup ("Running upgrade 0001 -> 0002"),
+# without Alembic's other start-up chatter.
+migration_log = logging.getLogger("alembic.runtime.migration")
+migration_log.setLevel(logging.INFO)
+migration_log.addFilter(lambda record: record.getMessage().startswith("Running upgrade"))
 
 init_db()  # Create the tables, or apply new migrations (app/migrations/)
 pwa.setup()  # Installable app: manifest, service worker, install banner
@@ -154,6 +158,10 @@ theme.setup()  # Colors, font, rounded cards and buttons (app/theme.py)
 # Delete the checks nobody rated in time, with their photos: once at start-up,
 # then every hour (see PENDING_KEEP_DAYS in app/services/check_service.py).
 nicegui_app.timer(3600, lambda: run.io_bound(purge_stale_checks))
+
+# Nightly backup of the database and photos (see app/backup.py): checked every
+# hour, so a server that was off at BACKUP_HOUR catches up when it starts.
+nicegui_app.timer(3600, lambda: run.io_bound(nightly_backup))
 
 # `storage_secret` is required for app.storage.user. In production set via env var.
 STORAGE_SECRET = os.environ.get("STORAGE_SECRET", "dev-secret-change-me")

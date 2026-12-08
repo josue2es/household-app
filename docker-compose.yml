@@ -7,9 +7,15 @@ services:
       - "8091:8081"   # MCP server (SSE transport)
     volumes:
       - ./data:/app/data
+      # Optional: keep the nightly backups on another disk (see "Backups" in
+      # the README), together with BACKUP_DIR=/backups below.
+      # - /mnt/usb/household-backups:/backups
     environment:
       - STORAGE_SECRET=${STORAGE_SECRET:-dev-secret-change-me}
       - MCP_API_KEY=${MCP_API_KEY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-}
+      - BACKUP_KEEP=${BACKUP_KEEP:-}
+      - BACKUP_HOUR=${BACKUP_HOUR:-}
+      # - BACKUP_DIR=/backups
     restart: unless-stopped
