@@ -23,7 +23,7 @@ from app.services.check_service import KIND_PHOTO, purge_stale_checks
 from app.services.photo_service import photo_file
 from app.pages import (
     login_page, tasks_page, add_task_page, groceries_page,
-    review_page, feedback_page, users_page, manage_tasks_page, days_off_page,
+    review_page, feedback_page, users_page, manage_tasks_page, days_off_page, stats_page,
 )
 
 
@@ -92,6 +92,13 @@ def all_tasks():
 def edit_task(task_id: int):
     if _page_user(ROLE_ADMIN, ROLE_MANAGER):
         add_task_page.render(task_id=task_id)
+
+
+@ui.page("/stats")
+def stats():
+    user = _page_user(ROLE_ADMIN, ROLE_MANAGER)
+    if user:
+        stats_page.render(user)
 
 
 @ui.page("/days-off")

@@ -128,6 +128,7 @@ def _account_menu(user: dict):
                 ui.label(ROLE_LABELS.get(user.get("role"), "")).classes("text-xs text-muted")
             ui.separator()
             if user.get("role") in (ROLE_ADMIN, ROLE_MANAGER):
+                _menu_link("insights", "Estadísticas", "/stats")
                 _menu_link("checklist", "Todas las tareas", "/tasks/all")
                 _menu_link("beach_access", "Días libres", "/days-off")
                 ui.separator()

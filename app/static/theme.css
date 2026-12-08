@@ -267,3 +267,46 @@ body {
   border-radius: 12px;
   overflow: hidden;
 }
+
+/* ---------- Charts (stats page) ---------- */
+
+:root {
+  --chart-series: #4f46e5;   /* checked with the dataviz validator, >= 3:1 on the card */
+  --chart-track: #e0e7ff;    /* a lighter step of the same hue */
+}
+
+/* Meter: how many of a task's days it was left undone */
+.hogar-meter {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--chart-track);
+  overflow: hidden;
+}
+
+.hogar-meter__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--chart-series);
+}
+
+/* "Ver los datos": a chart's numbers as a table */
+.hogar-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hogar-data-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--hogar-muted);
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--hogar-border);
+}
+
+.hogar-data-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--hogar-border);
+}

@@ -1,9 +1,12 @@
 """Admins and managers edit, assign and delete tasks (data: e2e/seed.py)."""
 import re
+import subprocess
+import sys
 
 from playwright.sync_api import expect
 
 from actions import open_page, wait_until_connected
+from conftest import ENV, ROOT
 
 SOON = 10_000
 
@@ -93,3 +96,23 @@ def test_manager_marks_today_as_a_day_off(open_app, base_url):
     marta.locator(".q-date__today").click()  # and back
     expect(marta.get_by_text("Día libre quitado")).to_be_visible()
     expect(rosa.get_by_text("Hoy es tu día libre")).to_have_count(0, timeout=SOON)
+
+
+def test_stats_page(open_app, base_url):
+    subprocess.run([sys.executable, str(ROOT / "e2e" / "history.py")], env=ENV, check=True, cwd=ROOT)
+    ana = open_app("Ana")
+    ana.locator(".q-header .q-avatar").click()
+    ana.get_by_text("Estadísticas").click()
+    ana.wait_for_url("**/stats")
+    expect(ana.get_by_text("Hechas a tiempo")).to_be_visible()
+    expect(ana.get_by_text("Tareas hechas por semana")).to_be_visible()
+    expect(ana.locator(".nicegui-echart")).to_have_count(2)
+    skipped = ana.locator(".q-card", has_text="Las que más se quedan sin hacer")
+    expect(skipped).to_contain_text("Limpiar baños")
+    expect(skipped).to_contain_text("7 de 14 días")
+    ana.get_by_text("Ver los datos").first.click()
+    expect(ana.locator(".hogar-data-table").first).to_contain_text("Hechas")
+
+    rosa = open_app("Rosa")
+    rosa.goto(base_url + "/stats")
+    rosa.wait_for_url("**/tasks")

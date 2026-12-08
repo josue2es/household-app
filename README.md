@@ -94,6 +94,17 @@ If several housekeepers have accounts, they share the same daily checks and feed
 
 ---
 
+### Estadísticas
+
+Admins and managers open **Estadísticas** from the avatar menu:
+
+- **Hechas a tiempo**: the share of the housekeeper's tasks done on their day over the last 4 weeks, and how it changed from the 4 before.
+- **Calificación**: the average stars of the last 30 days.
+- **Tareas hechas por semana** (the last 8 weeks) and **Calificación promedio por semana**: tap a bar or a point for the details; **Ver los datos** shows the numbers as a table.
+- **Las que más se quedan sin hacer**: the chores left undone most often in the last 30 days, e.g. *Limpiar baños — 7 de 14 días*.
+
+What counts: tasks with a fixed day that are unassigned or the housekeeper's, on days that are over, from the day each task was created, not on days off. Flexible tasks have no day to miss, so they aren't counted; neither are deleted tasks. (`app/services/stats_service.py`)
+
 ### Installing the app (PWA)
 
 The app is a Progressive Web App: it can be installed on the phone's home screen and then opens full screen, with its own icon, like a native app.
