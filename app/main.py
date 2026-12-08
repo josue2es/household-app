@@ -23,7 +23,7 @@ from app.services.check_service import KIND_PHOTO, purge_stale_checks
 from app.services.photo_service import photo_file
 from app.pages import (
     login_page, tasks_page, add_task_page, groceries_page,
-    review_page, feedback_page, users_page,
+    review_page, feedback_page, users_page, manage_tasks_page,
 )
 
 
@@ -76,9 +76,22 @@ def tasks():
 
 
 @ui.page("/tasks/new")
-def new_task():
+def new_task(back: str | None = None):
     if _page_user(ROLE_ADMIN, ROLE_MANAGER):
-        add_task_page.render()
+        add_task_page.render(back=back)
+
+
+@ui.page("/tasks/all")
+def all_tasks():
+    user = _page_user(ROLE_ADMIN, ROLE_MANAGER)
+    if user:
+        manage_tasks_page.render(user)
+
+
+@ui.page("/tasks/{task_id}/edit")
+def edit_task(task_id: int):
+    if _page_user(ROLE_ADMIN, ROLE_MANAGER):
+        add_task_page.render(task_id=task_id)
 
 
 @ui.page("/groceries")

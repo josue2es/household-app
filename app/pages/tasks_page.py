@@ -31,19 +31,8 @@ from app.services.task_service import (
     undo_task_completion,
     get_completion_on,
     tasks_fingerprint,
+    frequency_label,
 )
-
-FREQUENCY_LABELS = {
-    "once": "Una vez",
-    "daily": "Diario",
-    "weekly": "Semanal",
-    "specific_days": "Días específicos",
-    "monthly": "Mensual",
-    "weekly_any": "Semanal (libre)",
-    "monthly_any": "Mensual (libre)",
-    "bimonthly_any": "Bimestral (libre)",
-    # every_x_days is formatted dynamically using its config
-}
 
 
 def render(user: dict):
@@ -110,8 +99,18 @@ def _build_page(user: dict, view: dict, refresh):
     # Photo tasks get their own section, so leave them out of the lists below.
     photo_task_ids = {c["task_id"] for c in photo_checks}
 
+    # Housekeepers see their own tasks and everyone's (unassigned) ones;
+    # admins and managers see all of them, with who each one is for.
+    is_housekeeper = user["role"] == ROLE_HOUSEKEEPER
+    for_user = user["id"] if is_housekeeper else None
+
+    def assignee(task) -> str | None:
+        if task.assigned_to is None:
+            return None
+        return "Para ti" if task.assigned_to_user_id == user["id"] else task.assigned_to.name
+
     with get_db() as db:
-        pending = get_pending_tasks_today(db)
+        pending = get_pending_tasks_today(db, for_user)
         flexible_pending = [t for t in pending if t.frequency_type in FLEXIBLE_TYPES]
         urgency = get_flexible_urgency(db, flexible_pending, today)
         pending_data = [
@@ -119,12 +118,13 @@ def _build_page(user: dict, view: dict, refresh):
                 t.id, t.name, t.description, t.frequency_type, t.frequency_config or {},
                 urgency.get(t.id, (None, False))[0],   # days_remaining
                 urgency.get(t.id, (None, False))[1],   # is_overdue
+                assignee(t),
             )
             for t in pending
         ]
 
     with get_db() as db:
-        completed = get_completed_tasks_for_today(db)
+        completed = get_completed_tasks_for_today(db, for_user)
         completed_data = [
             (task.id, task.name, task.frequency_type, task.frequency_config or {},
              log.id, log.user.name, log.user.avatar_color, log.completed_at)
@@ -183,6 +183,12 @@ def _build_page(user: dict, view: dict, refresh):
             ).props("header-class='text-positive font-semibold'").bind_value(view, "show_done"):
                 for _, task_name, _, _, log_id, user_name, color, completed_at in completed_data:
                     _render_completed_row(refresh, task_name, log_id, user_name, color, completed_at)
+
+    # --- Admins and managers: all the tasks, to edit or delete ---
+    if not is_housekeeper:
+        ui.button("Administrar tareas", icon="tune", on_click=lambda: ui.navigate.to("/tasks/all")).props(
+            "flat color=primary"
+        ).classes("self-center mt-1")
 
 
 def _render_progress(name: str, done: int, total: int, flexible_left: int):
@@ -297,12 +303,8 @@ def _confirm_undo_proof(check_id: int, refresh):
 
 
 def _render_pending_row(refresh, task_id, name, desc, ftype, fconfig,
-                        days_remaining=None, is_overdue=False):
-    freq_label = (
-        f"Cada {fconfig.get('days', '?')} días"
-        if ftype == "every_x_days"
-        else FREQUENCY_LABELS.get(ftype, ftype)
-    )
+                        days_remaining=None, is_overdue=False, assignee=None):
+    freq_label = frequency_label(ftype, fconfig)
 
     # All flexible types get a countdown label.
     # For every_x_days, suppress countdown once overdue — the deadline passed and
@@ -336,6 +338,8 @@ def _render_pending_row(refresh, task_id, name, desc, ftype, fconfig,
                     ui.label(desc).classes("text-xs text-muted")
             with ui.row().classes("gap-1 flex-wrap"):
                 pill(freq_label)
+                if assignee:
+                    pill(assignee, "info", icon="person")
                 if is_overdue:
                     pill("Atrasado", "danger", icon="schedule")
                 if countdown_label:

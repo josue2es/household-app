@@ -126,3 +126,61 @@ def test_create_task_trims_text():
         task = ts.create_task(db, name="  Barrer  ", description=" sala ",
                               frequency_type="daily", frequency_config={})
         assert (task.name, task.description) == ("Barrer", "sala")
+
+
+# ---------- Editing and assigning (the "Todas las tareas" page) ----------
+
+def test_update_task(users):
+    task_id = make_task("Barrer")
+    with get_db() as db:
+        ts.update_task(db, task_id, " Barrer y trapear ", "sala", "weekly", {"weekday": 0},
+                       assigned_to_user_id=users["housekeeper"])
+    with get_db() as db:
+        task = db.get(Task, task_id)
+        assert (task.name, task.description, task.frequency_type, task.frequency_config,
+                task.assigned_to_user_id) == ("Barrer y trapear", "sala", "weekly", {"weekday": 0},
+                                              users["housekeeper"])
+
+
+def test_deleted_task_cannot_be_edited():
+    task_id = make_task("Barrer")
+    with get_db() as db:
+        ts.remove_task(db, task_id)
+    with pytest.raises(ValueError, match="no encontrada"):
+        with get_db() as db:
+            ts.update_task(db, task_id, "x", "", "daily", {})
+
+
+def test_each_person_sees_their_tasks_and_unassigned_ones(users):
+    anyones = make_task("Barrer")
+    rosas = make_task("Planchar", assigned_to_user_id=users["housekeeper"])
+    anas = make_task("Pagar la luz", assigned_to_user_id=users["admin"])
+    with get_db() as db:
+        def pending(user_id):
+            return {t.id for t in ts.get_pending_tasks_today(db, user_id)}
+        assert pending(users["housekeeper"]) == {anyones, rosas}
+        assert pending(users["admin"]) == {anyones, anas}
+        assert pending(None) == {anyones, rosas, anas}  # admins and managers see everything
+
+
+def test_completed_list_follows_the_same_rule(users):
+    anas = make_task("Pagar la luz", assigned_to_user_id=users["admin"])
+    with get_db() as db:
+        ts.complete_task(db, anas, users["admin"])
+    with get_db() as db:
+        assert ts.get_completed_tasks_for_today(db, users["housekeeper"]) == []
+        assert len(ts.get_completed_tasks_for_today(db, users["admin"])) == 1
+
+
+@pytest.mark.parametrize("frequency_type, config, plain, detailed", [
+    ("daily", {}, "Diario", "Diario"),
+    ("weekly", {"weekday": 0}, "Semanal", "Semanal · lunes"),
+    ("specific_days", {"weekdays": [4, 0, 2]}, "Días específicos", "Lun · Mié · Vie"),
+    ("monthly", {"day": 5}, "Mensual", "Mensual · día 5"),
+    ("once", {"date": "2026-08-20"}, "Una vez", "Una vez · 20 ago"),
+    ("every_x_days", {"days": 10}, "Cada 10 días", "Cada 10 días"),
+    ("weekly", {}, "Semanal", "Semanal"),  # incomplete: no crash
+])
+def test_frequency_labels(frequency_type, config, plain, detailed):
+    assert ts.frequency_label(frequency_type, config) == plain
+    assert ts.frequency_label(frequency_type, config, detailed=True) == detailed

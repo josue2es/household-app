@@ -4,16 +4,16 @@ import io
 from PIL import Image
 from playwright.sync_api import expect
 
-from actions import assert_not_reloaded, no_reload_marker
+from actions import assert_not_reloaded, no_reload_marker, open_page
 
 SOON = 10_000  # ms: pages check for changes every few seconds
 
 
 def test_shopping_list_follows_other_phones(open_app, base_url):
     rosa = open_app("Rosa")
-    rosa.goto(base_url + "/groceries")
+    open_page(rosa, base_url + "/groceries")
     ana = open_app("Ana")
-    ana.goto(base_url + "/groceries")
+    open_page(ana, base_url + "/groceries")
     no_reload_marker(rosa)
 
     field = ana.get_by_placeholder("Agregar artículo…")
@@ -28,13 +28,13 @@ def test_shopping_list_follows_other_phones(open_app, base_url):
 
 def test_an_open_menu_is_not_closed_by_a_redraw(open_app, base_url):
     rosa = open_app("Rosa")
-    rosa.goto(base_url + "/groceries")
+    open_page(rosa, base_url + "/groceries")
     rosa.locator(".hogar-row", has_text="Café").locator("button").last.click()
     menu_item = rosa.get_by_text("Quitar de la lista")
     expect(menu_item).to_be_visible()
 
     ana = open_app("Ana")
-    ana.goto(base_url + "/groceries")
+    open_page(ana, base_url + "/groceries")
     ana.get_by_text("Huevos", exact=True).click()
     rosa.wait_for_timeout(6000)  # more than one check
     expect(menu_item).to_be_visible()  # still open...

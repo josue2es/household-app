@@ -2,6 +2,7 @@
 Database migrations: a new database, databases from older versions of the
 app, and models.py agreeing with the migrations.
 """
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
@@ -48,12 +49,28 @@ def test_running_it_again_changes_nothing():
     assert current_revision() == HEAD
 
 
-def test_database_from_before_migrations_keeps_its_data():
-    """Made by the previous version: create_all() of the same tables, no alembic_version."""
+def database_as_before_migrations(existing_users_sql: str | None = None):
+    """
+    A database as the app made it before migrations existed: the baseline's
+    tables (migration 0001, frozen, unlike models.py) without alembic_version.
+    `existing_users_sql` creates an older users table first.
+    """
     start_from_scratch()
+    if existing_users_sql:
+        with engine.begin() as conn:
+            conn.execute(text(existing_users_sql))
+            conn.execute(text("CREATE UNIQUE INDEX ix_users_name ON users (name)"))
+            conn.execute(text("INSERT INTO users (name, password_hash) VALUES ('Alice', 'x')"))
+    config = alembic_config()
     with engine.begin() as conn:
-        tables = [t for t in Base.metadata.sorted_tables if t.name in BASELINE_TABLES]
-        Base.metadata.create_all(conn, tables=tables)
+        config.attributes["connection"] = conn
+        command.upgrade(config, "0001")
+        conn.execute(text("DROP TABLE alembic_version"))
+
+
+def test_database_from_before_migrations_keeps_its_data():
+    database_as_before_migrations()
+    with engine.begin() as conn:
         conn.execute(text("INSERT INTO users (name, password_hash, role, is_active) "
                           "VALUES ('Rosa', 'x', 'housekeeper', 1)"))
     init_db()
@@ -65,17 +82,14 @@ def test_database_from_before_migrations_keeps_its_data():
 
 def test_database_from_before_roles_and_photo_checks():
     """The oldest shape: users without role/is_active, no task_checks or check_draws."""
-    start_from_scratch()
+    # As create_all() made the users table back then
+    database_as_before_migrations(
+        "CREATE TABLE users (id INTEGER NOT NULL, name VARCHAR(50) NOT NULL, "
+        "password_hash VARCHAR(200) NOT NULL, avatar_color VARCHAR(20), "
+        "created_at DATETIME, PRIMARY KEY (id))")
     with engine.begin() as conn:
-        # As create_all() made it back then
-        conn.execute(text("CREATE TABLE users (id INTEGER NOT NULL, name VARCHAR(50) NOT NULL, "
-                          "password_hash VARCHAR(200) NOT NULL, avatar_color VARCHAR(20), "
-                          "created_at DATETIME, PRIMARY KEY (id))"))
-        conn.execute(text("CREATE UNIQUE INDEX ix_users_name ON users (name)"))
-        conn.execute(text("INSERT INTO users (name, password_hash) VALUES ('Alice', 'x')"))
-        old_tables = [t for t in Base.metadata.sorted_tables
-                      if t.name in BASELINE_TABLES - {"users", "task_checks", "check_draws"}]
-        Base.metadata.create_all(conn, tables=old_tables)
+        conn.execute(text("DROP TABLE task_checks"))
+        conn.execute(text("DROP TABLE check_draws"))
     init_db()
     assert current_revision() == HEAD
     with get_db() as db:
@@ -83,8 +97,3 @@ def test_database_from_before_roles_and_photo_checks():
         assert (alice.role, alice.is_active) == ("admin", True)  # nobody loses access
     assert {"task_checks", "check_draws"} <= set(inspect(engine).get_table_names())
     assert differences_from_models() == []
-
-
-# The tables the baseline migration (0001) knows about.
-BASELINE_TABLES = {"users", "tasks", "task_logs", "task_checks", "check_draws",
-                   "grocery_items", "active_shopping_list"}

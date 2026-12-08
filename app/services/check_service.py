@@ -31,7 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Task, TaskCheck, CheckDraw
+from app.models import ROLE_HOUSEKEEPER, Task, TaskCheck, CheckDraw, User
 from app.services.photo_service import save_photo, delete_photo
 from app.services.task_service import (
     LOCAL_TZ,
@@ -91,9 +91,13 @@ def ensure_daily_checks(day: date | None = None) -> None:
 
 
 def _draw(db: Session, day: date) -> list[TaskCheck]:
+    # Only the housekeepers' work is checked: tasks assigned to an admin or
+    # a manager (e.g. "pay the electricity bill") are never drawn.
+    housekeepers = {uid for (uid,) in db.query(User.id).filter(User.role == ROLE_HOUSEKEEPER)}
     candidates = [
         t for t in db.query(Task).filter(Task.is_active.is_(True)).all()
         if t.frequency_type in SPECIFIC_DATE_TYPES and is_task_due_today(t, day)
+        and (t.assigned_to_user_id is None or t.assigned_to_user_id in housekeepers)
     ]
     random.shuffle(candidates)
 
@@ -309,6 +313,18 @@ def delete_check(db: Session, check_id: int) -> str | None:
     photo_path = check.photo_path
     db.delete(check)
     return photo_path
+
+
+def delete_unrated_checks_of_task(db: Session, task_id: int) -> list[str]:
+    """
+    When a task is deleted: its checks nobody rated go too (rated ones stay
+    in the history). Returns their photo paths (to delete).
+    """
+    checks = db.query(TaskCheck).filter(TaskCheck.task_id == task_id, TaskCheck.rating.is_(None)).all()
+    photo_paths = [c.photo_path for c in checks if c.photo_path]
+    for check in checks:
+        db.delete(check)
+    return photo_paths
 
 
 def purge_stale_checks(today: date | None = None) -> int:

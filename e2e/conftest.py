@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, sync_playwright
 
-from actions import log_in
+from actions import log_in, wait_until_connected
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "e2e-artifacts"
@@ -122,6 +122,7 @@ def open_app(browser, base_url, request):
         page = context.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(base_url + "/login")
+        wait_until_connected(page)
         if name:
             log_in(page, name)
         return page

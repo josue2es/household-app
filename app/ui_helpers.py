@@ -55,7 +55,7 @@ MONTH_NAMES = ["ene", "feb", "mar", "abr", "may", "jun",
 
 
 @contextmanager
-def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = ""):
+def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = "", back: str | None = None):
     """
     Context manager that renders the standard mobile shell.
 
@@ -66,6 +66,7 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = ""):
     active_tab: a key of NAV_ITEMS — highlights the corresponding nav item.
     The nav shows the tabs of the logged-in user's role (NAV_BY_ROLE).
     subtitle: optional small line under the title (e.g. today's date).
+    back: optional page that a ← button before the title goes back to.
     """
     user = auth.current_user() or {}
     role = user.get("role", ROLE_HOUSEKEEPER)
@@ -74,10 +75,15 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = ""):
 
     # --- Top bar: page title, and the user's avatar with the account menu ---
     with ui.header().classes("hogar-header items-center justify-between px-4 no-wrap"):
-        with ui.column().classes("gap-0 min-w-0"):
-            ui.label(title).classes("text-xl font-bold leading-tight truncate")
-            if subtitle:
-                ui.label(subtitle).classes("text-xs text-muted")
+        with ui.row().classes("items-center gap-1 no-wrap min-w-0"):
+            if back:
+                ui.button(icon="arrow_back", on_click=lambda: ui.navigate.to(back)).props(
+                    "flat round dense color=grey-9 aria-label='Volver'"
+                ).classes("-ml-2")
+            with ui.column().classes("gap-0 min-w-0"):
+                ui.label(title).classes("text-xl font-bold leading-tight truncate")
+                if subtitle:
+                    ui.label(subtitle).classes("text-xs text-muted")
         _account_menu(user)
 
     # --- Body ---
@@ -121,9 +127,19 @@ def _account_menu(user: dict):
                 ui.label(name).classes("font-semibold")
                 ui.label(ROLE_LABELS.get(user.get("role"), "")).classes("text-xs text-muted")
             ui.separator()
+            if user.get("role") in (ROLE_ADMIN, ROLE_MANAGER):
+                _menu_link("checklist", "Todas las tareas", "/tasks/all")
+                ui.separator()
             with ui.menu_item(on_click=_handle_logout).classes("gap-3 text-negative"):
                 ui.icon("logout", size="20px")
                 ui.label("Cerrar sesión")
+
+
+def _menu_link(icon: str, label: str, target: str):
+    """An item of the account menu that opens a page."""
+    with ui.menu_item(on_click=lambda: ui.navigate.to(target)).classes("gap-3"):
+        ui.icon(icon, size="20px").classes("text-muted")
+        ui.label(label)
 
 
 def _nav_badges(role: str) -> dict[str, int]:

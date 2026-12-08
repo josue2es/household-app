@@ -29,7 +29,9 @@ Tap the circle to complete a task. A bar with **Deshacer** shows for a few secon
 
 Above them, **Con foto de comprobación** lists the day's [photo tasks](#daily-photo-checks): these are completed by taking a photo instead of tapping the circle.
 
-Admins and managers can add tasks (the **+** button); the housekeeper can't.
+Admins and managers can add tasks (the **+** button); the housekeeper can't. **Administrar tareas** (at the bottom of **Tareas**, or in the avatar menu) lists every task with when it repeats: tap one to change it, or use its ⋮ menu to delete it. A deleted task disappears from the lists, together with its unrated reviews; what was already done stays in the history.
+
+A task can be **assigned to a person** (*Asignada a* in the task's form). Then it only appears on that person's list, with a *Para ti* label; unassigned tasks appear for everyone. Admins and managers always see all tasks, each with the name of the person it's for.
 
 #### Frequency types
 
@@ -55,8 +57,8 @@ Every user has one of three roles. It decides which tabs they see at the bottom 
 
 | Role | Shown as | Tabs | Can |
 |---|---|---|---|
-| `admin` | Administrador | Tareas, Revisión, Compras, Usuarios | See everything the housekeeper and the manager do (on Revisión they can't rate, but can delete pending checks); create and manage manager and housekeeper accounts; add tasks |
-| `manager` | Supervisor | Revisión, Tareas, Compras | Rate the housekeeper's photos, inspect 2 more tasks a day with their own photo, comment; add tasks |
+| `admin` | Administrador | Tareas, Revisión, Compras, Usuarios | See everything the housekeeper and the manager do (on Revisión they can't rate, but can delete pending checks); create and manage manager and housekeeper accounts; add, edit, assign and delete tasks |
+| `manager` | Supervisor | Revisión, Tareas, Compras | Rate the housekeeper's photos, inspect 2 more tasks a day with their own photo, comment; add, edit, assign and delete tasks |
 | `housekeeper` | Ama de llaves | Tareas, Compras, Evaluaciones | Do the chores, prove 2 of them with a photo each day, read the manager's ratings and comments |
 
 The Spanish names are in `ROLE_LABELS` in `app/models.py`.
@@ -69,7 +71,7 @@ Users that existed before roles were added became admins automatically on the fi
 
 ### Daily photo checks
 
-Each day, the first time a housekeeper opens the app, 4 of the day's tasks are drawn at random from those with a fixed day (`Diario`, `Semanal (día específico)`, `Días específicos`, `Mensual (día específico)`, `Una sola vez`; flexible "any day" tasks are never drawn, since they may not be planned for today):
+Each day, the first time a housekeeper opens the app, 4 of the day's tasks are drawn at random from those with a fixed day (`Diario`, `Semanal (día específico)`, `Días específicos`, `Mensual (día específico)`, `Una sola vez`; flexible "any day" tasks are never drawn, since they may not be planned for today; neither are tasks assigned to an admin or a manager):
 
 - **2 photo tasks** — the housekeeper sees them at the top of **Tareas** and completes them with **Tomar foto y completar**, which opens the phone's camera directly (no gallery, so the photo is taken on the spot). A task someone already completed that day isn't drawn as a photo task. Until it's rated she can take the photo back (↶) and retake it.
 - **2 inspections** — only the manager sees these. They check the task in person, take a photo, and rate it. The housekeeper doesn't know which tasks they are until they are rated.

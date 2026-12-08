@@ -3,7 +3,7 @@ import importlib
 
 import pytest
 
-PAGES = ["login_page", "tasks_page", "add_task_page", "groceries_page",
+PAGES = ["login_page", "tasks_page", "add_task_page", "manage_tasks_page", "groceries_page",
          "review_page", "feedback_page", "users_page"]
 
 

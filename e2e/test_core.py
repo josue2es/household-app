@@ -5,7 +5,7 @@ import re
 from PIL import Image
 from playwright.sync_api import expect
 
-from actions import assert_not_reloaded, log_in, no_reload_marker, select_user
+from actions import assert_not_reloaded, log_in, no_reload_marker, open_page, select_user
 
 TRASH = "button[aria-label='Eliminar revisión']"
 
@@ -88,7 +88,7 @@ def test_photo_task_is_completed_with_a_photo(open_app, tmp_path):
 
 def test_shopping_list_add_buy_remove_with_undo(open_app, base_url):
     page = open_app("Rosa")
-    page.goto(base_url + "/groceries")
+    open_page(page, base_url + "/groceries")
     no_reload_marker(page)
     field = page.get_by_placeholder("Agregar artículo…")
     count = page.get_by_text("por comprar")
@@ -146,7 +146,7 @@ def test_admin_deletes_a_pending_review_the_manager_cannot(open_app, base_url):
     expect(marta.locator(TRASH)).to_have_count(0)
 
     ana = open_app("Ana")
-    ana.goto(base_url + "/review")
+    open_page(ana, base_url + "/review")
     expect(ana.locator(TRASH)).to_have_count(4)
     ana.locator(".q-card", has_text="Regar plantas").locator(TRASH).click()
     dialog = ana.locator(".q-dialog")

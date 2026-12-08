@@ -101,7 +101,13 @@ class Task(Base):
     is_active = Column(Boolean, default=True)  # Soft-delete flag
     created_at = Column(DateTime, default=datetime.utcnow)
 
+    # Whose task it is. None = anyone's (shown to everyone). An assigned task
+    # only shows on that person's list (admins and managers see all of them),
+    # and only unassigned or housekeeper tasks are drawn for photo checks.
+    assigned_to_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
     logs = relationship("TaskLog", back_populates="task", cascade="all, delete-orphan")
+    assigned_to = relationship("User")
 
     def __repr__(self):
         return f"<Task {self.name} ({self.frequency_type})>"

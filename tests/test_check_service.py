@@ -204,3 +204,31 @@ def test_pending_count_for_the_manager(users):
     with get_db() as db:
         assert cs.pending_review_count(db, today) == 2
         assert cs.pending_review_days(db, today) == [today - timedelta(days=1)]
+
+
+def test_only_housekeeper_or_unassigned_tasks_are_drawn(users):
+    anas = [make_task(f"Pagar {i}", assigned_to_user_id=users["admin"]) for i in range(4)]
+    martas = [make_task(f"Revisar {i}", assigned_to_user_id=users["manager"]) for i in range(4)]
+    rosas = make_task("Planchar", assigned_to_user_id=users["housekeeper"])
+    anyones = make_task("Barrer")
+    cs.ensure_daily_checks(local_today())
+    with get_db() as db:
+        drawn = {c.task_id for c in db.query(TaskCheck)}
+    assert drawn == {rosas, anyones}
+    assert not drawn & set(anas + martas)
+
+
+def test_deleting_a_task_removes_its_unrated_checks(users):
+    today = local_today()
+    task_id = make_task("Baño")
+    with get_db() as db:
+        pending = TaskCheck(day=today, kind=cs.KIND_PHOTO, slot=1, task_id=task_id)
+        rated = TaskCheck(day=today - timedelta(days=3), kind=cs.KIND_PHOTO, slot=1, task_id=task_id, rating=5)
+        db.add_all([pending, rated])
+        db.flush()
+        pending.photo_path = save_photo(jpeg_bytes(), today, pending.id)
+    with get_db() as db:
+        photos = cs.delete_unrated_checks_of_task(db, task_id)
+    with get_db() as db:
+        assert [c.rating for c in db.query(TaskCheck)] == [5]  # the history stays
+    assert len(photos) == 1
