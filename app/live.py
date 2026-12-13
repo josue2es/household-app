@@ -23,6 +23,7 @@ from collections.abc import Callable
 from nicegui import context, ui
 
 POLL_SECONDS = 4
+_UNSET = object()
 
 
 class LiveView:
@@ -35,11 +36,11 @@ class LiveView:
     """
 
     def __init__(self, fingerprint: Callable[[], object], redraw: Callable[[], None], *,
-                 ask_first: bool = False, seconds: float = POLL_SECONDS):
+                 ask_first: bool = False, seconds: float = POLL_SECONDS, initial: object = _UNSET):
         self._fingerprint = fingerprint
         self._redraw = redraw
         self._ask_first = ask_first
-        self._last = fingerprint()
+        self._last = fingerprint() if initial is _UNSET else initial
         self._prompt: ui.element | None = None
         self._client = context.client
         ui.timer(seconds, self._check)

@@ -9,7 +9,7 @@ from app.ui_helpers import mobile_layout, section_title
 
 
 def render(user: dict, start: str | None = None):
-    with mobile_layout("Cómo usar la app", active_tab="help", back=auth.home_page(user["role"])):
+    with mobile_layout("Cómo usar la app", active_tab="help", back=auth.home_page(user["role"]), user=user):
         full = tours.full_tour(user)
 
         # --- The full tour ---

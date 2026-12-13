@@ -23,7 +23,7 @@ from app.services.user_service import (
 
 
 def render(user: dict):
-    with mobile_layout("Usuarios", active_tab="users"):
+    with mobile_layout("Usuarios", active_tab="users", user=user):
         container = ui.column().classes("w-full gap-3")
 
         def refresh():

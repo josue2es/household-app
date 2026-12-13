@@ -35,13 +35,13 @@ UNASSIGNED = 0  # the "Cualquiera" option (a select's options can't use None)
 BACK_PAGES = {"/tasks", "/tasks/all"}
 
 
-def render(task_id: int | None = None, back: str | None = None):
+def render(task_id: int | None = None, back: str | None = None, user: dict | None = None):
     """The form for a new task, or for editing `task_id`."""
     back = back if back in BACK_PAGES else ("/tasks/all" if task_id else "/tasks")
     task = _load_task(task_id) if task_id else None
     title = "Editar tarea" if task_id else "Nueva tarea"
 
-    with mobile_layout(title, active_tab="tasks", back=back):
+    with mobile_layout(title, active_tab="tasks", back=back, user=user):
         if task_id and task is None:
             with ui.card().classes("w-full p-5 gap-2"):
                 ui.label("Esta tarea ya no existe.").classes("font-medium")

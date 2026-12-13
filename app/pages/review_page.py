@@ -55,7 +55,7 @@ def render(user: dict, day: str | None = None):
     can_edit = user["role"] == ROLE_MANAGER
     can_delete = user["role"] == ROLE_ADMIN
 
-    with mobile_layout("Revisión", active_tab="review"):
+    with mobile_layout("Revisión", active_tab="review", user=user):
         # Defined inside render(), not at module level: a module-level
         # refreshable would refresh the page of everyone who has it open.
         @ui.refreshable

@@ -80,8 +80,9 @@ def tasks():
 
 @ui.page("/tasks/new")
 def new_task(back: str | None = None):
-    if _page_user(ROLE_ADMIN, ROLE_MANAGER):
-        add_task_page.render(back=back)
+    user = _page_user(ROLE_ADMIN, ROLE_MANAGER)
+    if user:
+        add_task_page.render(back=back, user=user)
 
 
 @ui.page("/tasks/all")
@@ -93,8 +94,9 @@ def all_tasks():
 
 @ui.page("/tasks/{task_id}/edit")
 def edit_task(task_id: int):
-    if _page_user(ROLE_ADMIN, ROLE_MANAGER):
-        add_task_page.render(task_id=task_id)
+    user = _page_user(ROLE_ADMIN, ROLE_MANAGER)
+    if user:
+        add_task_page.render(task_id=task_id, user=user)
 
 
 @ui.page("/stats")
@@ -113,8 +115,9 @@ def days_off():
 
 @ui.page("/groceries")
 def groceries():
-    if _page_user():
-        groceries_page.render()
+    user = _page_user()
+    if user:
+        groceries_page.render(user)
 
 
 @ui.page("/review")

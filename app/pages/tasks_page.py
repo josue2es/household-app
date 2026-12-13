@@ -41,7 +41,7 @@ from sqlalchemy.orm import joinedload
 
 def render(user: dict):
     today = datetime.now(LOCAL_TZ).date()
-    with mobile_layout("Tareas", active_tab="tasks", subtitle=format_day(today).capitalize()):
+    with mobile_layout("Tareas", active_tab="tasks", subtitle=format_day(today).capitalize(), user=user):
         # Kept across refreshes: today or the week, and whether the
         # "Completadas" list is open.
         view = {"mode": "today", "show_done": False}

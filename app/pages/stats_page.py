@@ -25,7 +25,7 @@ DARK = {"series": "#818cf8", "surface": "#1b1e2a", "text": "#e7e9f0", "muted": "
 
 
 def render(user: dict):
-    with mobile_layout("Estadísticas", active_tab="stats", back=auth.home_page(user["role"])):
+    with mobile_layout("Estadísticas", active_tab="stats", back=auth.home_page(user["role"]), user=user):
         today = local_today()
         with get_db() as db:
             weeks, skipped, avg, rated = summary(db, today, WEEKS)

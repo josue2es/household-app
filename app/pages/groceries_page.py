@@ -28,7 +28,6 @@ from app.services.grocery_service import (
     list_fingerprint,
     set_note,
     share_text,
-    usual_items_not_on_list,
     NOTE_MAX_LENGTH,
     set_item_category,
     split_spoken_list,
@@ -59,13 +58,13 @@ CATEGORY_ICONS = {
 }
 
 
-def render():
-    user = auth.current_user() or {}
-    with mobile_layout("Lista de compras", active_tab="groceries"):
+def render(user: dict | None = None):
+    user = user if user is not None else (auth.current_user() or {})
+    with mobile_layout("Lista de compras", active_tab="groceries", user=user):
         # What the add field needs to know, kept up to date as items are added:
         #   categories: catalog item name (lowercase) → its category
         #   on_list:    names (lowercase) already on the shopping list
-        catalog = {"categories": {}, "on_list": set()}
+        catalog = {"categories": {}, "on_list": set(), "fingerprint": ()}
 
         # Defined inside render(), not at module level: a module-level
         # refreshable would refresh the page of everyone who has it open.
@@ -84,7 +83,7 @@ def render():
         _load_catalog(catalog, name_input)
         shopping_list()
         # Items added or bought on other phones show up on their own
-        live = LiveView(_fingerprint, redraw)
+        live = LiveView(_fingerprint, redraw, initial=catalog["fingerprint"])
 
 
 def _fingerprint() -> tuple:
@@ -93,12 +92,16 @@ def _fingerprint() -> tuple:
 
 
 def _load_catalog(catalog: dict, name_input):
-    """Read the catalog for the add field's suggestions and category lookup."""
+    """Read the catalog for the add field's suggestions, category lookup, and 'Lo de siempre'."""
     with get_db() as db:
         all_items = search_suggestions(db, query="", limit=None)
-        # Extract plain strings inside the session before it closes.
+        # Extract plain values inside the session before it closes.
         names = [item.name for item in all_items]
         catalog["categories"] = {item.name.lower(): item.category for item in all_items}
+        catalog["usual_pool"] = sorted(
+            ((item.id, item.name, item.purchase_count) for item in all_items if item.purchase_count > 0),
+            key=lambda row: (-row[2], row[1]),
+        )
     name_input.set_autocomplete(names)
 
 
@@ -533,11 +536,13 @@ def _render_active_list(catalog: dict, refresh):
         active = get_active_list(db)
         active_data = [
             (entry.id, entry.item.name, entry.item.category, entry.added_by.name, entry.added_by_user_id,
-             entry.note)
+             entry.note, entry.item_id)
             for entry in active
         ]
-        usual = [item.name for item in usual_items_not_on_list(db)]
+    on_list_ids = {row[6] for row in active_data}
+    usual = [name for item_id, name, _ in catalog.get("usual_pool", ()) if item_id not in on_list_ids][:8]
     catalog["on_list"] = {row[1].lower() for row in active_data}
+    catalog["fingerprint"] = tuple(sorted((row[0], row[5]) for row in active_data))
 
     if usual:
         _render_suggestions(usual, refresh)
@@ -553,7 +558,7 @@ def _render_active_list(catalog: dict, refresh):
                     "grocery-share")
 
     by_cat: dict[str, list] = {}
-    for entry_id, name, category, added_by, added_by_id, note in active_data:
+    for entry_id, name, category, added_by, added_by_id, note, _ in active_data:
         by_cat.setdefault(category, []).append((entry_id, name, added_by, added_by_id, note))
 
     for category in sorted(by_cat.keys(), key=_category_order):

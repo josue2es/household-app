@@ -55,20 +55,27 @@ MONTH_NAMES = ["ene", "feb", "mar", "abr", "may", "jun",
 
 
 @contextmanager
-def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = "", back: str | None = None):
+def mobile_layout(
+    title: str,
+    active_tab: str = "tasks",
+    subtitle: str = "",
+    back: str | None = None,
+    user: dict | None = None,
+):
     """
     Context manager that renders the standard mobile shell.
 
     Usage:
-        with mobile_layout("My Page", active_tab="tasks"):
+        with mobile_layout("My Page", active_tab="tasks", user=user):
             ui.label("This goes in the body")
 
     active_tab: a key of NAV_ITEMS — highlights the corresponding nav item.
     The nav shows the tabs of the logged-in user's role (NAV_BY_ROLE).
     subtitle: optional small line under the title (e.g. today's date).
     back: optional page that a ← button before the title goes back to.
+    user: already-loaded user dict from _page_user(), avoiding a duplicate DB lookup.
     """
-    user = auth.current_user() or {}
+    user = user if user is not None else (auth.current_user() or {})
     role = user.get("role", ROLE_HOUSEKEEPER)
 
     dark = theme.apply_theme()
@@ -92,19 +99,25 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = "", bac
         yield  # caller's content goes here
 
     # --- Bottom navigation ---
+    has_badges = role in (ROLE_HOUSEKEEPER, ROLE_MANAGER)
+    last_badges: dict[str, int] = {}
     with ui.footer().classes("hogar-nav p-0"):
         @ui.refreshable
         def nav():
-            badges = _nav_badges(role)
+            nonlocal last_badges
+            last_badges = _nav_badges(role)
             with ui.row().classes(f"w-full {MAX_WIDTH} mx-auto items-stretch gap-0 no-wrap"):
                 for key in NAV_BY_ROLE.get(role, []):
                     icon, label, target = NAV_ITEMS[key]
-                    _nav_button(icon, label, target, key == active_tab, badges.get(key, 0))
+                    _nav_button(icon, label, target, key == active_tab, last_badges.get(key, 0))
 
         nav()
-        # The counters follow what others do (a new photo to review, a new rating)
-        nav_live = LiveView(lambda: _nav_badges(role), nav.refresh)
-    app.storage.client["refresh_nav"] = nav_live.refresh
+        if has_badges:
+            # The counters follow what others do (a new photo to review, a new rating)
+            nav_live = LiveView(lambda: _nav_badges(role), nav.refresh, initial=last_badges)
+            app.storage.client["refresh_nav"] = nav_live.refresh
+        else:
+            app.storage.client["refresh_nav"] = None
 
     # The guide the first time, then the news when there are new entries
     from app import onboarding  # here, not at the top: onboarding uses this module
@@ -301,10 +314,11 @@ def _menu_link(icon: str, label: str, target: str):
 
 def _nav_badges(role: str) -> dict[str, int]:
     """Counters on the nav: what waits on this user."""
-    with get_db() as db:
-        if role == ROLE_HOUSEKEEPER:
+    if role == ROLE_HOUSEKEEPER:
+        with get_db() as db:
             return {"feedback": unseen_feedback_count(db)}
-        if role == ROLE_MANAGER:
+    if role == ROLE_MANAGER:
+        with get_db() as db:
             return {"review": pending_review_count(db, local_today())}
     return {}
 

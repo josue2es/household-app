@@ -21,7 +21,7 @@ from app.ui_helpers import empty_state, mobile_layout, pill, section_title, show
 
 
 def render(user: dict):
-    with mobile_layout("Todas las tareas", active_tab="tasks", back="/tasks"):
+    with mobile_layout("Todas las tareas", active_tab="tasks", back="/tasks", user=user):
         @ui.refreshable
         def content():
             _build_page(refresh)
