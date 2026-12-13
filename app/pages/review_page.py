@@ -198,7 +198,7 @@ def _render_check_card(check: dict, can_edit: bool, can_delete: bool, refresh):
                     ui.button(
                         icon="delete_outline",
                         on_click=lambda: _confirm_delete(check, refresh),
-                    ).props("flat round dense color=grey-7 aria-label='Eliminar revisión'").classes(
+                    ).props("flat round dense color=subtle aria-label='Eliminar revisión'").classes(
                         "-mt-1 -mr-2"
                     )
             else:
@@ -254,7 +254,7 @@ def _confirm_delete(check: dict, refresh):
         ui.label(details + " No se puede deshacer.").classes("text-sm text-muted")
         with ui.row().classes("w-full gap-2 mt-1"):
             ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props(
-                "outline color=grey-7"
+                "outline color=subtle"
             )
 
             def confirm():

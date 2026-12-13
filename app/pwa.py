@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi.responses import FileResponse
 from nicegui import app, ui
 
-from app.theme import BACKGROUND
+from app.theme import BACKGROUND, BACKGROUND_DARK
 
 STATIC_DIR = Path(__file__).parent / "static" / "pwa"
 
@@ -29,7 +29,8 @@ THEME_COLOR = BACKGROUND
 
 HEAD_HTML = f"""
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="{THEME_COLOR}">
+<meta name="theme-color" content="{THEME_COLOR}" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="{BACKGROUND_DARK}" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Hogar">

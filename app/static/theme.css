@@ -325,3 +325,64 @@ body {
 .hogar-chip-scroll::-webkit-scrollbar { display: none; }
 
 .hogar-chip-scroll .q-chip { flex-shrink: 0; margin: 0; }
+
+/* =======================================================================
+   Dark mode. Quasar puts .body--dark on <body> (automatic with the phone's
+   setting, or chosen in the avatar menu; see theme.py). The page colors
+   come from the tokens; the few light-only color classes the pages use
+   get their dark versions here, so pages don't need dark variants.
+   ======================================================================= */
+
+body.body--dark {
+  --hogar-bg: #0f1117;
+  --hogar-surface: #1b1e2a;   /* cards; the chart colors are validated on it */
+  --hogar-border: #2e3242;
+  --hogar-text: #e7e9f0;
+  --hogar-muted: #9a9fb2;
+  --hogar-primary-text: #a5b4fc;  /* indigo as text: lighter, to read on dark */
+  --chart-series: #818cf8;
+  --chart-track: #312e81;
+  background: var(--hogar-bg);
+  color: var(--hogar-text);
+}
+
+/* Quasar's color classes are !important inside a CSS layer, which nothing
+   outside it can beat; but they read color variables, which can be set on
+   the colored element itself: */
+body.body--dark .text-primary { --q-primary: var(--hogar-primary-text); }  /* indigo as text */
+body.body--dark .text-subtle,
+body.body--dark .bg-subtle { --q-subtle: #b4b8c8; }
+body.body--dark .bg-surface { --q-surface: var(--hogar-surface); }
+body.body--dark .q-circular-progress__track { stroke: var(--hogar-border); }
+
+body.body--dark .hogar-nav__item--active { color: var(--hogar-primary-text); }
+body.body--dark .hogar-nav__item--active .hogar-nav__icon {
+  background: color-mix(in srgb, var(--hogar-primary-text) 18%, transparent);
+}
+
+body.body--dark .pill-neutral { background: #2a2e3d; color: #c9ccd8; }
+body.body--dark .pill-info    { background: #312e81; color: #c7d2fe; }
+body.body--dark .pill-success { background: #14532d; color: #bbf7d0; }
+body.body--dark .pill-warning { background: #713f12; color: #fde68a; }
+body.body--dark .pill-danger  { background: #7f1d1d; color: #fecaca; }
+
+body.body--dark .hogar-snackbar { background: #2e3242; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+
+/* Tailwind colors used by the pages */
+body.body--dark .text-gray-800 { color: var(--hogar-text); }
+body.body--dark .text-gray-500,
+body.body--dark .text-gray-400 { color: var(--hogar-muted); }
+body.body--dark .text-gray-300 { color: #4b5064; }
+body.body--dark .bg-gray-50,
+body.body--dark .bg-gray-100 { background-color: #232736; }
+body.body--dark .bg-red-50 { background-color: rgba(127, 29, 29, 0.35); }
+body.body--dark .text-red-800 { color: #fca5a5; }
+body.body--dark .bg-amber-50 { background-color: rgba(120, 53, 15, 0.35); }
+body.body--dark .bg-amber-100 { background-color: rgba(120, 53, 15, 0.6); }
+body.body--dark .border-amber-200 { border-color: #78350f; }
+body.body--dark .text-amber-700,
+body.body--dark .text-amber-800,
+body.body--dark .text-amber-900 { color: #fcd34d; }
+body.body--dark .bg-indigo-50 { background-color: rgba(49, 46, 129, 0.45); }
+body.body--dark .border-indigo-200 { border-color: #3730a3; }
+body.body--dark .text-green-800 { color: #86efac; }

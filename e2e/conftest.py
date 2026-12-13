@@ -113,15 +113,17 @@ def open_app(browser, base_url, request):
     """
     contexts, errors = [], []
 
-    def _open(name: str | None = None, from_address: str | None = None) -> Page:
+    def _open(name: str | None = None, from_address: str | None = None,
+              color_scheme: str = "light") -> Page:
         # from_address: pretend to come through a proxy (like Caddy) from that address
+        # color_scheme: the phone's light/dark setting
         headers = {"X-Forwarded-For": from_address} if from_address else {}
         context = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
                                       is_mobile=True, has_touch=True, locale="es-MX",
                                       # the household's time zone (UTC-6, like LOCAL_TZ),
                                       # so "today" in the browser is the app's today
                                       timezone_id="America/El_Salvador",
-                                      extra_http_headers=headers)
+                                      extra_http_headers=headers, color_scheme=color_scheme)
         contexts.append(context)
         page = context.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))

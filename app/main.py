@@ -221,6 +221,7 @@ ui.run(
     title="Household",
     favicon="🏠",
     language="es",  # Quasar's own texts (calendar months, ...) and <html lang>
+    dark=None,  # follow the phone's light/dark setting (each page applies the saved choice)
     storage_secret=STORAGE_SECRET,
     show=False,  # don't auto-open browser; mobile testing wants a URL
     reload=False,  # set True for dev auto-reload (slower in containers)

@@ -64,4 +64,4 @@ def _render_upcoming():
     with ui.row().classes("gap-1 flex-wrap px-1"):
         for day in days:
             label = "Hoy" if day == today else format_day(day).capitalize()
-            ui.chip(label, icon="beach_access").props("color=indigo-1 text-color=indigo-10 dense")
+            ui.chip(label, icon="beach_access").props("outline color=primary dense")

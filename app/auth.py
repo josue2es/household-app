@@ -45,8 +45,11 @@ def login(user_data: dict) -> None:
 
 
 def logout() -> None:
-    """Clear the session."""
+    """Clear the session (the light/dark choice stays: it's the phone's, not the person's)."""
+    theme = app.storage.user.get("theme")
     app.storage.user.clear()
+    if theme:
+        app.storage.user["theme"] = theme
 
 
 def is_authenticated() -> bool:

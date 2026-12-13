@@ -168,6 +168,10 @@ Open pages follow what others do, within a few seconds and without reloading: an
 
 (How: each page checks a small summary of its data every 4 seconds and redraws when it changed — `app/live.py`.)
 
+### Dark mode
+
+The app follows the phone's light/dark setting. To pin it, tap your avatar → **Tema: automático / claro / oscuro** (each tap moves to the next). The choice is remembered on that phone, also after logging out. Colors live in `app/theme.py` (Quasar colors) and `app/static/theme.css` (the `body.body--dark` block).
+
 ---
 
 ## Tech stack

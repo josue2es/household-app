@@ -51,7 +51,7 @@ def render(user: dict):
         def content():
             ui.toggle({"today": "Hoy", "week": "Semana"}, value=view["mode"],
                       on_change=lambda e: (view.update(mode=e.value), refresh())).props(
-                "spread no-caps unelevated rounded toggle-color=primary color=white text-color=grey-8"
+                "spread no-caps unelevated rounded toggle-color=primary color=surface text-color=subtle"
             ).classes("w-full hogar-toggle")
             if view["mode"] == "week":
                 _build_week(user)
@@ -382,7 +382,7 @@ def _render_photo_check_card(check: dict, refresh):
                 ui.button(
                     icon="undo",
                     on_click=lambda cid=check["id"]: _confirm_undo_proof(cid, refresh),
-                ).props("flat round dense color=grey-7 aria-label='Quitar foto y reactivar'")
+                ).props("flat round dense color=subtle aria-label='Quitar foto y reactivar'")
         photo_view(check["photo_url"], classes="w-full h-40 rounded-xl")
         if check["rating"] is None:
             pill("Esperando revisión", icon="hourglass_empty")
@@ -402,7 +402,7 @@ def _confirm_undo_proof(check_id: int, refresh):
         )
         with ui.row().classes("w-full gap-2 mt-1"):
             ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props(
-                "outline color=grey-7"
+                "outline color=subtle"
             )
 
             def confirm():
@@ -477,7 +477,7 @@ def _render_completed_row(refresh, task_name, log_id, user_name, color, complete
         ui.button(
             icon="undo",
             on_click=lambda: _undo(log_id, refresh, notify=True),
-        ).props("flat round dense color=grey-7 aria-label='Reactivar tarea'")
+        ).props("flat round dense color=subtle aria-label='Reactivar tarea'")
 
 
 def _complete(task_id: int, name: str, refresh):

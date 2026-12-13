@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from nicegui import app, context, ui
-from app import auth
+from app import auth, theme
 from app.live import LiveView
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_LABELS
@@ -71,6 +71,7 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = "", bac
     user = auth.current_user() or {}
     role = user.get("role", ROLE_HOUSEKEEPER)
 
+    dark = theme.apply_theme()
     ui.query(".nicegui-content").classes("p-0 gap-0")
 
     # --- Top bar: page title, and the user's avatar with the account menu ---
@@ -78,13 +79,13 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = "", bac
         with ui.row().classes("items-center gap-1 no-wrap min-w-0"):
             if back:
                 ui.button(icon="arrow_back", on_click=lambda: ui.navigate.to(back)).props(
-                    "flat round dense color=grey-9 aria-label='Volver'"
+                    "flat round dense color=subtle aria-label='Volver'"
                 ).classes("-ml-2")
             with ui.column().classes("gap-0 min-w-0"):
                 ui.label(title).classes("text-xl font-bold leading-tight truncate")
                 if subtitle:
                     ui.label(subtitle).classes("text-xs text-muted")
-        _account_menu(user)
+        _account_menu(user, dark)
 
     # --- Body ---
     with ui.column().classes(f"w-full {MAX_WIDTH} mx-auto p-4 gap-3 pb-28"):
@@ -113,7 +114,7 @@ def refresh_nav():
         refresh()
 
 
-def _account_menu(user: dict):
+def _account_menu(user: dict, dark: ui.dark_mode):
     """
     The user's avatar; tapping it opens a menu with their name, role and
     "Cerrar sesión". Logging out takes two taps, so it can't happen by accident.
@@ -129,6 +130,7 @@ def _account_menu(user: dict):
             ui.separator()
             if user.get("id"):
                 _notifications_item(user["id"])
+                _theme_item(dark)
                 ui.separator()
             if user.get("role") in (ROLE_ADMIN, ROLE_MANAGER):
                 _menu_link("insights", "Estadísticas", "/stats")
@@ -247,6 +249,29 @@ def _notifications_item(user_id: int):
                 show(push_service.is_subscribed(db, user_id, endpoint))
 
     ui.timer(0, check, once=True)
+
+
+def _theme_item(dark: ui.dark_mode):
+    """Automático → Claro → Oscuro, one tap at a time; remembered by this browser."""
+    item = ui.menu_item(auto_close=False).classes("gap-3")
+    with item:
+        icon = ui.icon("", size="20px").classes("text-muted")
+        label = ui.label()
+
+    def show():
+        text, icon_name, _ = theme.THEMES[theme.saved_theme()]
+        label.set_text(text)
+        icon.set_name(icon_name)
+
+    def cycle():
+        keys = list(theme.THEMES)
+        choice = keys[(keys.index(theme.saved_theme()) + 1) % len(keys)]
+        app.storage.user["theme"] = choice
+        dark.set_value(theme.THEMES[choice][2])
+        show()
+
+    item.on("click", cycle)
+    show()
 
 
 def _menu_link(icon: str, label: str, target: str):

@@ -175,7 +175,7 @@ def render(task_id: int | None = None, back: str | None = None):
         with ui.row().classes("w-full gap-2 mt-2"):
             ui.button("Cancelar", on_click=lambda: ui.navigate.to(back)).classes(
                 "flex-1"
-            ).props("outline color=grey-7")
+            ).props("outline color=subtle")
             ui.button("Guardar", on_click=lambda: _save(state, task_id, back)).classes("flex-1").props(
                 "color=primary"
             )
@@ -216,9 +216,9 @@ def _day_chip(label: str, idx: int, state: dict):
 
     def update_color():
         if idx in state["specific_days"]:
-            chip.props("color=primary text-color=white")
-        else:
-            chip.props("color=grey-3 text-color=grey-8")
+            chip.props(remove="outline").props("color=primary text-color=white")
+        else:  # outlined: reads well in light and dark mode
+            chip.props(remove="text-color").props("outline color=subtle")
 
     update_color()
 

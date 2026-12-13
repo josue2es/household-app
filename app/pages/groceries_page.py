@@ -454,7 +454,7 @@ def _pick_category(title: str, message: str, on_pick):
         with ui.element("div").classes("grid grid-cols-2 gap-2 w-full"):
             for category in CATEGORIES:
                 with ui.button(on_click=lambda c=category: choose(c)).props(
-                    "outline color=grey-8 align=left padding='8px 10px'"
+                    "outline color=subtle align=left padding='8px 10px'"
                 ).classes("w-full"):
                     with ui.row().classes("items-center gap-2 no-wrap"):
                         ui.icon(CATEGORY_ICONS.get(category, "category"), size="20px").classes(
@@ -462,7 +462,7 @@ def _pick_category(title: str, message: str, on_pick):
                         )
                         ui.label(category).classes("text-sm text-left leading-tight")
 
-        ui.button("Cancelar", on_click=dialog.close).classes("w-full").props("flat color=grey-7")
+        ui.button("Cancelar", on_click=dialog.close).classes("w-full").props("flat color=subtle")
 
     dialog.open()
 
@@ -498,7 +498,7 @@ def _show_photo_confirm_dialog(
 
         with ui.row().classes("w-full gap-2 mt-1"):
             ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props(
-                "outline color=grey-7"
+                "outline color=subtle"
             )
 
             def confirm():
@@ -620,7 +620,7 @@ def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: in
                 ui.label(note).classes("text-sm text-primary font-medium")
             ui.label(f"agregado por {added_by}").classes("text-xs text-muted")
 
-        with ui.button(icon="more_vert").props("flat round dense color=grey-7 aria-label='Opciones'"):
+        with ui.button(icon="more_vert").props("flat round dense color=subtle aria-label='Opciones'"):
             with ui.menu():
                 ui.menu_item(
                     "Cambiar nota" if note else "Agregar nota (cantidad, marca…)",
@@ -656,7 +656,7 @@ def _note_dialog(entry_id: int, name: str, note: str | None, refresh):
 
         field.on("keydown.enter", save)
         with ui.row().classes("w-full gap-2 mt-1"):
-            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=grey-7")
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
             ui.button("Guardar", on_click=save).classes("flex-1").props("color=primary")
     dialog.open()
 

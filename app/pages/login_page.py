@@ -8,7 +8,7 @@ import json
 import math
 
 from nicegui import ui
-from app import auth
+from app import auth, theme
 from app.ui_helpers import show_error
 
 LAST_USER_KEY = "hogar-last-user"
@@ -19,6 +19,7 @@ SELECTED_CLASSES = "hogar-highlight"  # see theme.css
 
 def render():
     """Render the login page."""
+    theme.apply_theme()
     with ui.column().classes("w-full max-w-sm mx-auto px-4 pb-6 pt-14 gap-6"):
         # Branding
         with ui.column().classes("items-center w-full gap-1"):

@@ -86,7 +86,7 @@ def _task_row(task: dict, refresh):
                 pill(task["frequency"])
                 if task["assignee"]:
                     pill(task["assignee"], "info", icon="person")
-        with ui.button(icon="more_vert").props("flat round dense color=grey-7 aria-label='Opciones'"):
+        with ui.button(icon="more_vert").props("flat round dense color=subtle aria-label='Opciones'"):
             with ui.menu():
                 ui.menu_item("Editar", on_click=lambda: ui.navigate.to(edit_url)).props("dense")
                 ui.menu_item("Eliminar", on_click=lambda: _confirm_delete(task, refresh)).props("dense")
@@ -100,7 +100,7 @@ def _confirm_delete(task: dict, refresh):
             "Lo que ya se hizo queda en el historial."
         ).classes("text-sm text-muted")
         with ui.row().classes("w-full gap-2 mt-1"):
-            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=grey-7")
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
 
             def confirm():
                 dialog.close()
