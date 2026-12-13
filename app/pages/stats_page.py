@@ -15,7 +15,7 @@ from app import auth
 from app.database import get_db
 from app.services.check_service import average_rating, local_today
 from app.services.stats_service import most_skipped, weekly
-from app.ui_helpers import MONTH_NAMES, empty_state, mobile_layout
+from app.ui_helpers import MONTH_NAMES, empty_state, mobile_layout, tour_target
 
 WEEKS = 8
 
@@ -58,7 +58,7 @@ def _kpis(weeks, avg, rated):
     recent, before = weeks[-4:], weeks[-8:-4]
     recent_pct = _percent(recent)
     before_pct = _percent(before)
-    with ui.element("div").classes("grid grid-cols-2 gap-3 w-full"):
+    with tour_target(ui.element("div").classes("grid grid-cols-2 gap-3 w-full"), "stats-kpis"):
         with ui.card().classes("p-4 gap-0"):
             ui.label("Hechas a tiempo").classes("text-xs text-muted")
             ui.label("—" if recent_pct is None else f"{recent_pct}%").classes("text-3xl font-bold")
@@ -214,7 +214,8 @@ def _data_table(headers: list[str], rows: list[list]):
 # ---------- Most skipped ----------
 
 def _skipped_card(skipped):
-    with _card("Las que más se quedan sin hacer", "Últimos 30 días, sin contar hoy ni los días libres."):
+    with tour_target(_card("Las que más se quedan sin hacer",
+                           "Últimos 30 días, sin contar hoy ni los días libres."), "stats-skipped"):
         if not skipped:
             ui.label("Nada se quedó sin hacer. ¡Muy bien!").classes("text-sm text-muted py-2")
             return

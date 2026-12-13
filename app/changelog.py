@@ -9,7 +9,7 @@ menu → Novedades. (The dialog itself is in app/onboarding.py.)
 
 Write for the person using the app, in Spanish: what changed and where to
 find it, in one or two short sentences. Leave out fixes nobody would notice.
-tests/test_guide_and_news.py checks that ids go up and dates are valid.
+tests/test_news.py checks that ids go up and dates are valid.
 """
 from dataclasses import dataclass
 from datetime import date
@@ -28,9 +28,14 @@ class Entry:
     text: str
     icon: str = "auto_awesome"  # a Material icon name (fonts.google.com/icons)
     roles: tuple[str, ...] = EVERYONE  # who sees it
+    link: tuple[str, str] | None = None  # a button under it: (label, page), e.g. to try it
 
 
 CHANGELOG: list[Entry] = [
+    Entry(9, date(2026, 12, 13), "Recorrido guiado por la app",
+          "La app te enseña cómo se usa sobre las pantallas de verdad: ilumina cada botón y te "
+          "explica para qué sirve. Hazlo completo o por partes desde tu menú → «Cómo usar la app».",
+          icon="explore", link=("Hacer el recorrido", "/help?tour=completo")),
     Entry(8, date(2026, 12, 13), "Guía de la app y novedades",
           "¿Dudas sobre cómo se usa algo? Toca tu inicial (arriba a la derecha) → "
           "«Cómo usar la app». Y en «Novedades» verás lo que vaya cambiando.",
