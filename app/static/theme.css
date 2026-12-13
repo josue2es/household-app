@@ -136,11 +136,12 @@ body {
   background: var(--hogar-surface);
 }
 
-/* ---------- The guide and the news (app/onboarding.py) ---------- */
+/* ---------- An icon in a tinted circle (the news, the help page) ---------- */
 
-.hogar-guide__icon,
-.hogar-news__icon {
+.hogar-icon-badge {
   flex-shrink: 0;
+  width: 40px;
+  height: 40px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -149,8 +150,80 @@ body {
   color: var(--q-primary);
 }
 
-.hogar-guide__icon { width: 88px; height: 88px; }
-.hogar-news__icon { width: 40px; height: 40px; }
+.hogar-icon-badge--lg { width: 56px; height: 56px; border-radius: 18px; }
+
+/* ---------- The guided tour (app/static/tour/tour.js) ---------- */
+
+/* Above the page, menus and dialogs (6000); below the notifications (9500) */
+.hogar-tour { position: fixed; inset: 0; z-index: 7000; pointer-events: none; }
+
+/* The lit element shows through this hole; its huge shadow dims the rest */
+.hogar-tour__hole {
+  position: fixed;
+  border-radius: 14px;
+  box-shadow: 0 0 0 200vmax rgba(10, 12, 20, 0.62);
+  outline: 2px solid color-mix(in srgb, var(--q-primary) 70%, white);
+  outline-offset: 0;
+  transition: left 0.3s ease, top 0.3s ease, width 0.3s ease, height 0.3s ease;
+}
+.hogar-tour__hole--none { outline: 0; }
+
+/* Taps anywhere but the lit element (or on it, unless the step asks for it) stop here */
+.hogar-tour__block,
+.hogar-tour__cover { position: fixed; pointer-events: auto; }
+
+/* "Tap here": a ring that pulses on the element */
+.hogar-tour__tap {
+  position: fixed;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 2px var(--q-primary);
+  animation: hogar-tour-pulse 1.4s ease-out infinite;
+}
+@keyframes hogar-tour-pulse {
+  0% { transform: scale(0.6); opacity: 1; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+
+.hogar-tour__pop {
+  position: fixed;
+  pointer-events: auto;
+  background: var(--hogar-surface);
+  color: var(--hogar-text);
+  border-radius: 20px;
+  padding: 14px 16px 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  transition: left 0.3s ease, top 0.3s ease, opacity 0.2s;
+}
+.hogar-tour--busy .hogar-tour__pop { opacity: 0; }
+
+.hogar-tour__head { display: flex; align-items: center; justify-content: space-between; }
+.hogar-tour__count { font-size: 12px; font-weight: 600; color: var(--hogar-muted); }
+.hogar-tour__close {
+  border: 0; background: none; color: var(--hogar-muted); padding: 4px; margin: -4px -6px 0 0;
+  border-radius: 50%; font-size: 20px; line-height: 0; cursor: pointer;
+}
+.hogar-tour__title { font-size: 17px; font-weight: 700; margin: 2px 0 4px; }
+.hogar-tour__text { font-size: 15px; line-height: 1.45; }
+.hogar-tour__hint {
+  align-items: center; gap: 6px; margin-top: 10px;
+  font-size: 14px; font-weight: 600; color: var(--q-primary);
+}
+.hogar-tour__hint .q-icon { font-size: 20px; }
+.hogar-tour__actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 14px; }
+.hogar-tour__actions button {
+  border: 0; border-radius: 12px; padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer;
+}
+.hogar-tour__back { background: none; color: var(--hogar-muted); }
+.hogar-tour__pop button:focus { outline: none; }
+.hogar-tour__pop button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--q-primary) 40%, transparent);
+  outline-offset: 2px;
+}
+.hogar-tour__next { background: var(--q-primary); color: #fff; min-width: 112px; }
 
 /* ---------- Lists inside a card: rows with a divider between them ---------- */
 
@@ -376,8 +449,10 @@ body.body--dark .hogar-nav__item--active .hogar-nav__icon {
   background: color-mix(in srgb, var(--hogar-primary-text) 18%, transparent);
 }
 
-body.body--dark .hogar-guide__icon,
-body.body--dark .hogar-news__icon { color: var(--hogar-primary-text); }
+body.body--dark .hogar-tour__hint { color: var(--hogar-primary-text); }
+body.body--dark .hogar-tour__pop { box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6); }
+
+body.body--dark .hogar-icon-badge { color: var(--hogar-primary-text); }
 
 body.body--dark .pill-neutral { background: #2a2e3d; color: #c9ccd8; }
 body.body--dark .pill-info    { background: #312e81; color: #c7d2fe; }

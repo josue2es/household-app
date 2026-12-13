@@ -8,7 +8,7 @@ from datetime import date
 from nicegui import ui
 from app.database import get_db
 from app.models import ROLE_LABELS, Task, User
-from app.ui_helpers import mobile_layout, show_success, show_error
+from app.ui_helpers import mobile_layout, show_success, show_error, tour_target
 from app.services.task_service import create_task, update_task
 
 
@@ -78,10 +78,11 @@ def render(task_id: int | None = None, back: str | None = None):
             desc_input.bind_value(state, "description")
 
             ui.label("Frecuencia").classes("text-sm text-muted mt-2")
-            freq_select = (
+            freq_select = tour_target(
                 ui.select(FREQUENCY_OPTIONS, value=state["frequency_type"])
                 .classes("w-full")
-                .props("outlined")
+                .props("outlined"),
+                "task-frequency",
             )
             freq_select.bind_value(state, "frequency_type")
 
@@ -161,10 +162,11 @@ def render(task_id: int | None = None, back: str | None = None):
             freq_select.on_value_change(lambda _: render_dynamic())
 
             ui.label("Asignada a").classes("text-sm text-muted mt-2")
-            assignee_select = (
+            assignee_select = tour_target(
                 ui.select(_assignee_options(state["assigned"]), value=state["assigned"])
                 .classes("w-full")
-                .props("outlined")
+                .props("outlined"),
+                "task-assignee",
             )
             assignee_select.bind_value(state, "assigned")
             ui.label(

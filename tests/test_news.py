@@ -1,10 +1,11 @@
 """
-The guide ("Cómo usar la app") and the news ("Novedades"):
+The news ("Novedades") and what each person has seen:
 app/changelog.py, app/onboarding.py and users.news_seen.
+(The guided tour is tested in test_tours.py.)
 """
 from datetime import date
 
-from app import auth, changelog, onboarding
+from app import auth, changelog
 from app.changelog import CHANGELOG, Entry
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_MANAGER, ROLES, User
@@ -30,6 +31,13 @@ def test_every_entry_has_text_and_known_roles():
     for entry in CHANGELOG:
         assert entry.title.strip() and entry.text.strip() and entry.icon.strip()
         assert entry.roles and set(entry.roles) <= set(ROLES), entry.title
+
+
+def test_links_go_to_a_page_of_the_app():
+    for entry in CHANGELOG:
+        if entry.link:
+            label, url = entry.link
+            assert label.strip() and url.startswith("/"), entry.title
 
 
 # ---------- Who sees what ----------
@@ -95,14 +103,3 @@ def test_the_logged_in_user_carries_what_they_have_seen(users):
         mark_news_seen(db, rosa, 2)
         user = db.get(User, rosa)
         assert auth._user_dict(user)["news_seen"] == 2
-
-
-# ---------- The guide's slides ----------
-
-def test_every_role_has_a_guide():
-    for role in ROLES:
-        slides = onboarding.SLIDES[role]
-        assert len(slides) >= 3
-        assert slides[0].title == onboarding._WELCOME  # greets the person by name
-        for slide in slides:
-            assert slide.icon and slide.title and slide.text

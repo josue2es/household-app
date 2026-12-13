@@ -11,7 +11,7 @@ from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_MANAGER
 from app.services.check_service import local_today
 from app.services.day_off_service import all_days_off, set_days_off
-from app.ui_helpers import format_day, mobile_layout
+from app.ui_helpers import format_day, mobile_layout, tour_target
 
 
 def render(user: dict):
@@ -43,7 +43,7 @@ def render(user: dict):
                 ui.notify("Día libre quitado", type="info", position="top")
             upcoming.refresh()
 
-        with ui.card().classes("w-full p-2 items-center"):
+        with tour_target(ui.card().classes("w-full p-2 items-center"), "days-off-calendar"):
             today = local_today()
             ui.date(days, on_change=save).props(
                 f"multiple flat minimal first-day-of-week=1 color=primary today-btn "

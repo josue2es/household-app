@@ -23,7 +23,7 @@ from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_LABELS, ROLE_HOUSEKEEPER, 
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, star_rating,
     format_day, local_time, show_error, show_success, section_title, pill, empty_state,
-    refresh_nav,
+    refresh_nav, tour_target,
 )
 from app.services.photo_service import delete_photo
 from app.services.task_service import get_completion_on, tasks_fingerprint
@@ -93,7 +93,7 @@ def _build_page(day: date, today: date, can_edit: bool, can_delete: bool, refres
     _day_navigator(day, today)
 
     if earlier_pending:
-        with ui.card().classes("w-full p-3 gap-2 bg-amber-50 border-amber-200"):
+        with tour_target(ui.card().classes("w-full p-3 gap-2 bg-amber-50 border-amber-200"), "review-pending"):
             with ui.row().classes("items-center gap-2 no-wrap"):
                 ui.icon("history", size="20px").classes("text-amber-800")
                 ui.label("Pendientes de días anteriores").classes("text-sm font-semibold text-amber-900")
@@ -163,7 +163,7 @@ def _check_data(db, check: TaskCheck, today: date) -> dict:
 
 
 def _day_navigator(day: date, today: date):
-    with ui.card().classes("w-full p-1"):
+    with tour_target(ui.card().classes("w-full p-1"), "review-day"):
         with ui.row().classes("w-full items-center justify-between no-wrap"):
             ui.button(
                 icon="chevron_left",
@@ -186,7 +186,9 @@ def _day_navigator(day: date, today: date):
 
 
 def _render_check_card(check: dict, can_edit: bool, can_delete: bool, refresh):
-    with ui.card().classes("w-full p-4 gap-3"):
+    card = ui.card().classes("w-full p-4 gap-3")
+    tour_target(card, "review-photo" if check["kind"] == KIND_PHOTO else "review-inspection")
+    with card:
         with ui.row().classes("w-full items-start gap-2 no-wrap"):
             with ui.column().classes("gap-0 flex-1 min-w-0"):
                 ui.label(check["name"]).classes("font-medium")
@@ -195,12 +197,12 @@ def _render_check_card(check: dict, can_edit: bool, can_delete: bool, refresh):
             if check["rating"] is None:
                 pill("Sin evaluar")
                 if can_delete:
-                    ui.button(
+                    tour_target(ui.button(
                         icon="delete_outline",
                         on_click=lambda: _confirm_delete(check, refresh),
                     ).props("flat round dense color=subtle aria-label='Eliminar revisión'").classes(
                         "-mt-1 -mr-2"
-                    )
+                    ), "review-delete")
             else:
                 pill("Evaluada", "success", icon="check")
 

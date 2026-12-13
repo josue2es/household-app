@@ -9,7 +9,7 @@ from nicegui import ui
 from app import auth
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_LABELS
-from app.ui_helpers import mobile_layout, show_error, show_success
+from app.ui_helpers import mobile_layout, show_error, show_success, tour_target
 from app.services.user_service import (
     MANAGED_ROLES,
     AVATAR_COLORS,
@@ -41,9 +41,9 @@ def _build_page(refresh_fn):
             for u in list_users(db)
         ]
 
-    ui.button(
+    tour_target(ui.button(
         "Nuevo usuario", icon="person_add", on_click=lambda: _new_user_dialog(refresh_fn)
-    ).classes("w-full").props("color=primary")
+    ).classes("w-full").props("color=primary"), "users-add")
 
     for user_id, name, role, color, is_active in users:
         _render_user_card(user_id, name, role, color, is_active, refresh_fn)
@@ -69,7 +69,7 @@ def _render_user_card(user_id, name, role, color, is_active, refresh_fn):
                 return
 
             other_role = next(r for r in MANAGED_ROLES if r != role)
-            with ui.button(icon="more_vert").props("flat round dense color=grey"):
+            with tour_target(ui.button(icon="more_vert").props("flat round dense color=grey"), "users-options"):
                 with ui.menu():
                     ui.menu_item(
                         "Cambiar contraseña",

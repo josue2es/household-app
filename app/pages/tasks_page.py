@@ -10,7 +10,7 @@ from app.services.day_off_service import days_off_between, is_day_off
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, local_time, show_error,
-    format_day, section_title, pill, check_circle_button, undo_snackbar,
+    format_day, section_title, pill, check_circle_button, undo_snackbar, tour_target,
 )
 from app.services.photo_service import delete_photo
 from app.services.check_service import (
@@ -49,10 +49,10 @@ def render(user: dict):
         # refreshable would refresh the page of everyone who has it open.
         @ui.refreshable
         def content():
-            ui.toggle({"today": "Hoy", "week": "Semana"}, value=view["mode"],
-                      on_change=lambda e: (view.update(mode=e.value), refresh())).props(
+            tour_target(ui.toggle({"today": "Hoy", "week": "Semana"}, value=view["mode"],
+                                  on_change=lambda e: (view.update(mode=e.value), refresh())).props(
                 "spread no-caps unelevated rounded toggle-color=primary color=surface text-color=subtle"
-            ).classes("w-full hogar-toggle")
+            ).classes("w-full hogar-toggle"), "week-toggle")
             if view["mode"] == "week":
                 _build_week(user)
             else:
@@ -68,10 +68,10 @@ def render(user: dict):
         # --- Add button ---
         if user["role"] in (ROLE_ADMIN, ROLE_MANAGER):
             with ui.page_sticky(position="bottom-right", x_offset=20, y_offset=104):
-                ui.button(
+                tour_target(ui.button(
                     icon="add",
                     on_click=lambda: ui.navigate.to("/tasks/new"),
-                ).props("fab color=primary aria-label='Nueva tarea'")
+                ).props("fab color=primary aria-label='Nueva tarea'"), "add-task")
 
 
 def _fingerprint() -> tuple:
@@ -191,7 +191,7 @@ def _build_page(user: dict, view: dict, refresh):
 
     # --- PENDIENTES (Libre) ---
     if flexible:
-        section_title("Pendientes (Libre)", len(flexible))
+        tour_target(section_title("Pendientes (Libre)", len(flexible)), "flexible-tasks")
         ui.label("Sin día fijo: hazlas cualquier día antes de que venzan.").classes(
             "text-xs text-muted -mt-2 px-1"
         )
@@ -202,17 +202,18 @@ def _build_page(user: dict, view: dict, refresh):
     # --- COMPLETADAS (folded away, so the page shows what's left to do) ---
     if completed_data:
         with ui.card().classes("w-full p-0 gap-0 overflow-hidden mt-2"):
-            with ui.expansion(f"Completadas hoy ({len(completed_data)})", icon="task_alt").classes(
+            with tour_target(ui.expansion(f"Completadas hoy ({len(completed_data)})", icon="task_alt").classes(
                 "w-full hogar-flush"
-            ).props("header-class='text-positive font-semibold'").bind_value(view, "show_done"):
+            ).props("header-class='text-positive font-semibold'").bind_value(view, "show_done"), "done-tasks"):
                 for _, task_name, _, _, log_id, user_name, color, completed_at in completed_data:
                     _render_completed_row(refresh, task_name, log_id, user_name, color, completed_at)
 
     # --- Admins and managers: all the tasks, to edit or delete ---
     if not is_housekeeper:
-        ui.button("Administrar tareas", icon="tune", on_click=lambda: ui.navigate.to("/tasks/all")).props(
+        tour_target(ui.button("Administrar tareas", icon="tune",
+                              on_click=lambda: ui.navigate.to("/tasks/all")).props(
             "flat color=primary"
-        ).classes("self-center mt-1")
+        ).classes("self-center mt-1"), "manage-tasks")
 
 
 def _assignee_label(task, user: dict) -> str | None:
@@ -311,7 +312,7 @@ def _week_day_card(day, today, tasks: list, day_off: bool, done_today: set[int])
 
 def _render_progress(name: str, done: int, total: int, flexible_left: int):
     """Greeting and how much of today's work is done."""
-    with ui.card().classes("w-full p-4"):
+    with tour_target(ui.card().classes("w-full p-4"), "progress"):
         with ui.row().classes("w-full items-center gap-4 no-wrap"):
             with ui.column().classes("gap-0 flex-1 min-w-0"):
                 ui.label(f"Hola, {name}").classes("text-lg font-bold")
@@ -342,7 +343,7 @@ def _render_progress(name: str, done: int, total: int, flexible_left: int):
 def _render_photo_check_card(check: dict, refresh):
     """One of today's photo tasks: completed by taking a photo."""
     if check["photo_url"] is None:
-        with ui.card().classes("w-full p-4 gap-3"):
+        with tour_target(ui.card().classes("w-full p-4 gap-3"), "photo-task"):
             with ui.row().classes("w-full items-start gap-3 no-wrap"):
                 with ui.element("div").classes("rounded-full bg-amber-100 text-amber-700 p-2 flex"):
                     ui.icon("photo_camera", size="22px")
@@ -370,7 +371,7 @@ def _render_photo_check_card(check: dict, refresh):
             camera_button("Tomar foto y completar", on_photo).classes("w-full")
         return
 
-    with ui.card().classes("w-full p-4 gap-3"):
+    with tour_target(ui.card().classes("w-full p-4 gap-3"), "photo-task"):
         with ui.row().classes("w-full items-center gap-3 no-wrap"):
             ui.icon("check_circle", size="28px").classes("text-positive")
             with ui.column().classes("gap-0 flex-1 min-w-0"):
@@ -447,7 +448,7 @@ def _render_pending_row(refresh, task_id, name, desc, ftype, fconfig,
             countdown_label, countdown_tone = f"{days_remaining} días restantes", "neutral"
 
     with ui.element("div").classes("hogar-row" + (" bg-red-50" if is_overdue else "")):
-        check_circle_button(lambda: _complete(task_id, name, refresh))
+        tour_target(check_circle_button(lambda: _complete(task_id, name, refresh)), "task-check")
         with ui.column().classes("gap-1 flex-1 min-w-0"):
             with ui.column().classes("gap-0"):
                 ui.label(name).classes(

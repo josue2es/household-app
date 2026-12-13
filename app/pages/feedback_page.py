@@ -10,7 +10,9 @@ from nicegui import ui
 
 from app.database import get_db
 from app.live import LiveView
-from app.ui_helpers import mobile_layout, photo_view, photo_url, stars, format_day, pill, empty_state
+from app.ui_helpers import (
+    mobile_layout, photo_view, photo_url, stars, format_day, pill, empty_state, tour_target,
+)
 from app.services.check_service import (
     KIND_PHOTO,
     local_today,
@@ -60,7 +62,7 @@ def _build_page():
         mark_feedback_seen(db, [item["id"] for item in items if item["is_new"]])
 
     if count:
-        with ui.card().classes("w-full p-5 items-center gap-1"):
+        with tour_target(ui.card().classes("w-full p-5 items-center gap-1"), "feedback-average"):
             ui.label(f"{avg:.1f}").classes("text-5xl font-bold")
             stars(avg, size="md")
             ui.label(f"Promedio de {count} evaluaciones en los últimos 30 días").classes(
@@ -76,7 +78,7 @@ def _build_page():
 
 def _render_feedback_card(item: dict):
     highlight = "hogar-highlight" if item["is_new"] else ""
-    with ui.card().classes(f"w-full p-4 gap-2 {highlight}"):
+    with tour_target(ui.card().classes(f"w-full p-4 gap-2 {highlight}"), "feedback-card"):
         with ui.row().classes("w-full items-center gap-2 no-wrap"):
             ui.label(format_day(item["day"]).capitalize()).classes("text-xs text-muted flex-1")
             pill(item["kind"])

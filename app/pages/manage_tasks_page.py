@@ -17,7 +17,7 @@ from app.services.task_service import (
     remove_task,
     tasks_fingerprint,
 )
-from app.ui_helpers import empty_state, mobile_layout, pill, section_title, show_error
+from app.ui_helpers import empty_state, mobile_layout, pill, section_title, show_error, tour_target
 
 
 def render(user: dict):
@@ -74,7 +74,7 @@ def _build_page(refresh):
 
 def _task_row(task: dict, refresh):
     edit_url = f"/tasks/{task['id']}/edit"
-    with ui.element("div").classes("hogar-row"):
+    with tour_target(ui.element("div").classes("hogar-row"), "task-row"):
         with ui.column().classes("gap-1 flex-1 min-w-0 cursor-pointer").on(
             "click", lambda: ui.navigate.to(edit_url)
         ):

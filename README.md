@@ -172,23 +172,40 @@ Open pages follow what others do, within a few seconds and without reloading: an
 
 The app follows the phone's light/dark setting. To pin it, tap your avatar → **Tema: automático / claro / oscuro** (each tap moves to the next). The choice is remembered on that phone, also after logging out. Colors live in `app/theme.py` (Quasar colors) and `app/static/theme.css` (the `body.body--dark` block).
 
-### Guía y novedades
+### Recorrido guiado y novedades
 
-**Cómo usar la app** is a short guide of slides, different for each role (the housekeeper's explains tasks, photos and ratings; the manager's, reviews and inspections; the admin's, tasks and accounts). It opens by itself the first time a person opens the app, and again from the avatar menu → **Cómo usar la app**. Swipe or tap **Siguiente**; **Saltar** closes it.
+**The guided tour** teaches the app on the real screens: it dims the page, lights up one button or card at a time and explains it in a bubble next to it, moving from page to page. Some steps ask the person to do it themselves — *Toca «Semana»*, *Toca «Compras»*, *Toca tu inicial* — and go on when they do; the rest of the page is covered, so nothing is changed by accident. Each role gets its own tour:
 
-**Novedades** lists what changed in the app, newest first. When there's something a person hasn't seen (for their role), it opens by itself on their next page, with the new entries marked *Nuevo*; it's always in the avatar menu → **Novedades**.
+| Role | What it shows |
+|---|---|
+| Ama de llaves | Tareas (progress, completing a task, flexible tasks, completed ones), photo tasks, the week view, Compras, Evaluaciones, the avatar menu |
+| Supervisor | Revisión (days, rating photos, inspections), creating and organizing tasks, Compras, Estadísticas and Días libres |
+| Administrador | Organizing tasks, Revisión, Usuarios, Compras, Estadísticas and Días libres |
 
-What each person has seen is kept in the database (`users.news_seen`), so it follows them to any phone and survives logging out. People who see the guide for the first time don't get the older news on top of it.
+It starts by itself the first time a person opens the app (**Ahora no** skips it). Afterwards, avatar menu → **Cómo usar la app** (`/help`) has the whole tour and each part on its own (*La lista de compras*, *La semana*…). When an element isn't on the page that day (no photo tasks, an empty list), the step explains what would be there, or is skipped. ✕ or Escape leaves the tour.
+
+**Novedades** lists what changed in the app, newest first. When there's something a person hasn't seen (for their role), it opens by itself on their next page, with the new entries marked *Nuevo*; it's always in the avatar menu → **Novedades** and on `/help`. An entry can have a button that takes you to try it (the tour's entry starts the tour).
+
+What each person has seen is kept in the database (`users.news_seen`), so it follows them to any phone and survives logging out. Someone taking the tour for the first time doesn't get the older news on top of it.
 
 **Adding news** — when you add something people will notice, add an entry at the top of `CHANGELOG` in `app/changelog.py`, in the same commit:
 
 ```python
-Entry(9, date(2027, 1, 15), "Recetas",
+Entry(10, date(2027, 1, 15), "Recetas",
       "Nueva pestaña Recetas: guarda las comidas de la semana.",
-      icon="restaurant", roles=EVERYONE),
+      icon="restaurant", roles=EVERYONE, link=("Ver recetas", "/recipes")),
 ```
 
-The id is one more than the entry below it; `roles` can be `EVERYONE`, `ADMINS_AND_MANAGERS` or a tuple of roles; the icon is any [Material icon](https://fonts.google.com/icons) name. `tests/test_guide_and_news.py` fails if the ids or dates are out of order. The slides of the guide are in `SLIDES` in `app/onboarding.py`: update them too when the way the app is used changes.
+The id is one more than the entry below it; `roles` can be `EVERYONE`, `ADMINS_AND_MANAGERS` or a tuple of roles; the icon is any [Material icon](https://fonts.google.com/icons) name; `link` is optional. `tests/test_news.py` fails if the ids or dates are out of order.
+
+**Keeping the tour in step with the pages** — the steps are in `app/tours.py`. Each step names its page, the element it lights up and its text:
+
+```python
+Step("/groceries", "grocery-share", "Compártela",
+     "Envía la lista por WhatsApp u otra app, ordenada por categoría y con sus notas."),
+```
+
+The page marks that element with `tour_target(element, "grocery-share")` (from `app/ui_helpers.py`). Other options: `tap=True` (the person taps it to go on), `missing="…"` (said when the element isn't there; without it the step is skipped), `part=".q-btn:last-child"` (light up only part of it), `place="bottom"` (the bubble at the bottom, to show what's below). When you add a feature, add its steps; when you rename or remove a marked element, update its steps. `tests/test_tours.py` fails when a step names an element no page marks, or a page a role can't open, and the browser tests (`e2e/test_tours.py`) walk every role's whole tour. The tour itself runs in the browser: `app/static/tour/tour.js`.
 
 ---
 
@@ -669,7 +686,7 @@ SQLite file: `data/household.db`
 
 | Table | Purpose |
 |---|---|
-| `users` | App users with bcrypt-hashed passwords, avatar colors, role, active flag, and how much of the [news](#guía-y-novedades) they've seen |
+| `users` | App users with bcrypt-hashed passwords, avatar colors, role, active flag, and how much of the [news](#recorrido-guiado-y-novedades) they've seen |
 | `tasks` | Task definitions (name, frequency type, frequency config as JSON) |
 | `task_logs` | Immutable completion records (task, user, timestamp) |
 | `task_checks` | The [daily photo checks](#daily-photo-checks): day, kind (`photo` / `inspection`), task, photo, and the manager's rating and comment |

@@ -124,10 +124,11 @@ def _account_menu(user: dict, dark: ui.dark_mode):
     "Cerrar sesión". Logging out takes two taps, so it can't happen by accident.
     """
     name = user.get("name") or "?"
-    with ui.button().props("flat round dense aria-label='Cuenta'"):
+    with tour_target(ui.button().props("flat round dense aria-label='Cuenta'"), "avatar"):
         with ui.avatar(color=user.get("avatar_color") or "blue", size="36px"):
             ui.label(name[:1].upper()).classes("text-white text-base font-semibold")
-        with ui.menu().props("anchor='bottom right' self='top right'").classes("rounded-xl"):
+        menu = ui.menu().props("anchor='bottom right' self='top right'").classes("rounded-xl")
+        with tour_target(menu, "account-menu"):
             with ui.column().classes("gap-0 px-4 pt-3 pb-2"):
                 ui.label(name).classes("font-semibold")
                 ui.label(ROLE_LABELS.get(user.get("role"), "")).classes("text-xs text-muted")
@@ -281,12 +282,10 @@ def _theme_item(dark: ui.dark_mode):
 
 
 def _help_items(user: dict):
-    """'Cómo usar la app' and 'Novedades' (app/onboarding.py)."""
+    """'Cómo usar la app' (the guided tours, /help) and 'Novedades' (app/onboarding.py)."""
     from app import onboarding
 
-    with ui.menu_item(on_click=lambda: onboarding.open_guide(user)).classes("gap-3"):
-        ui.icon("help_outline", size="20px").classes("text-muted")
-        ui.label("Cómo usar la app")
+    _menu_link("help_outline", "Cómo usar la app", "/help")
     # Read again on tap: what they've seen may have changed since the page opened
     with ui.menu_item(on_click=lambda: onboarding.open_news(auth.current_user() or user)).classes("gap-3"):
         ui.icon("campaign", size="20px").classes("text-muted")
@@ -315,7 +314,7 @@ def _nav_button(icon: str, label: str, target: str, is_active: bool, badge: int 
     One bottom-nav item: a plain link, so the browser starts loading the
     page on tap. The current tab gets a tinted pill behind its icon.
     """
-    link = ui.element("a").props(f'href="{target}"').classes(
+    link = ui.element("a").props(f'href="{target}" data-tour="nav-{target.strip("/")}"').classes(
         "hogar-nav__item" + (" hogar-nav__item--active" if is_active else "")
     )
     if is_active:
@@ -378,12 +377,21 @@ def undo_snackbar(message: str, on_undo: Callable[[], None], seconds: float = 6,
 
 # ---------- Building blocks ----------
 
+def tour_target(element, key: str):
+    """
+    Mark an element for the guided tour (app/tours.py names it by `key`).
+    Where several elements share a key, the tour lights up the first one.
+    """
+    return element.props(f'data-tour="{key}"')
+
+
 def section_title(text: str, count: int | None = None):
-    """An uppercase title above a group of cards, with an optional count."""
-    with ui.element("div").classes("hogar-section"):
+    """An uppercase title above a group of cards, with an optional count. Returns it."""
+    with ui.element("div").classes("hogar-section") as title:
         ui.label(text)
         if count is not None:
             ui.label(str(count)).classes("font-medium normal-case")
+    return title
 
 
 def pill(text: str, tone: str = "neutral", icon: str | None = None):

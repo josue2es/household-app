@@ -14,7 +14,9 @@ from app import auth
 from app.database import get_db
 from app.live import LiveView
 from app.models import ROLE_ADMIN
-from app.ui_helpers import mobile_layout, show_success, show_error, empty_state, undo_snackbar
+from app.ui_helpers import (
+    mobile_layout, show_success, show_error, empty_state, undo_snackbar, tour_target,
+)
 from app.services.grocery_service import (
     CATEGORIES,
     get_active_list,
@@ -102,7 +104,7 @@ def _load_catalog(catalog: dict, name_input):
 
 def _render_smart_add(catalog: dict, on_added, is_admin: bool):
     """The add field, with the camera and add buttons next to it. Returns the field."""
-    with ui.card().classes("w-full p-3 gap-2"):
+    with tour_target(ui.card().classes("w-full p-3 gap-2"), "grocery-add"):
         with ui.row().classes("w-full items-center gap-2 no-wrap"):
             name_input = (
                 ui.input(placeholder="Agregar artículo…")
@@ -210,9 +212,9 @@ def _render_voice_button(name_input, catalog: dict, on_added):
         await _add_spoken(names, catalog, on_added)
 
     with name_input.add_slot("append"):
-        mic = ui.button(icon="mic", on_click=listen).props(
+        mic = tour_target(ui.button(icon="mic", on_click=listen).props(
             "flat round dense color=primary aria-label='Dictar artículos'"
-        )
+        ), "grocery-mic")
     mic.set_visibility(False)
 
     async def show_if_supported():
@@ -360,9 +362,9 @@ def _render_photo_identify(name_input, catalog: dict, on_added) -> bool:
         status: info.xhr ? info.xhr.status : 0,
         response: info.xhr ? String(info.xhr.responseText || '').slice(0, 200) : ''})""")
 
-    photo_btn = ui.button(icon="photo_camera").props(
+    photo_btn = tour_target(ui.button(icon="photo_camera").props(
         "round outline color=primary aria-label='Identificar con foto'"
-    )
+    ), "grocery-photo")
     photo_btn.on(
         "click",
         js_handler=f"""() => {{
@@ -547,7 +549,8 @@ def _render_active_list(catalog: dict, refresh):
     count = len(active_data)
     with ui.row().classes("w-full items-center justify-between no-wrap px-1 mt-1"):
         ui.label(f"{count} artículo{'s' if count != 1 else ''} por comprar").classes("text-sm text-muted")
-        ui.button("Compartir", icon="share", on_click=_share).props("flat dense color=primary")
+        tour_target(ui.button("Compartir", icon="share", on_click=_share).props("flat dense color=primary"),
+                    "grocery-share")
 
     by_cat: dict[str, list] = {}
     for entry_id, name, category, added_by, added_by_id, note in active_data:
@@ -566,7 +569,7 @@ def _render_active_list(catalog: dict, refresh):
 def _render_suggestions(names: list[str], refresh):
     """The usual items that aren't on the list: one tap adds them."""
     ui.label("Lo de siempre").classes("text-xs font-semibold text-muted px-1 -mb-1")
-    with ui.element("div").classes("hogar-chip-scroll"):
+    with tour_target(ui.element("div").classes("hogar-chip-scroll"), "grocery-usual"):
         for name in names:
             ui.chip(name, icon="add", on_click=lambda n=name: _quick_add(n, refresh)).props(
                 "clickable outline color=primary"
@@ -607,10 +610,11 @@ def _share():
 def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: int, note: str | None, refresh):
     """One item: tap the circle or the name to mark it as bought."""
     with ui.element("div").classes("hogar-row"):
-        ui.button(
+        tour_target(ui.button(
             icon="radio_button_unchecked",
             on_click=lambda: _on_purchased(entry_id, name, refresh),
-        ).props("flat round color=primary size=lg padding='6px' aria-label='Marcar como comprado'")
+        ).props("flat round color=primary size=lg padding='6px' aria-label='Marcar como comprado'"),
+            "grocery-check")
 
         with ui.column().classes("gap-0 flex-1 min-w-0 cursor-pointer").on(
             "click", lambda: _on_purchased(entry_id, name, refresh)
@@ -620,7 +624,8 @@ def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: in
                 ui.label(note).classes("text-sm text-primary font-medium")
             ui.label(f"agregado por {added_by}").classes("text-xs text-muted")
 
-        with ui.button(icon="more_vert").props("flat round dense color=subtle aria-label='Opciones'"):
+        with tour_target(ui.button(icon="more_vert").props("flat round dense color=subtle aria-label='Opciones'"),
+                         "grocery-options"):
             with ui.menu():
                 ui.menu_item(
                     "Cambiar nota" if note else "Agregar nota (cantidad, marca…)",

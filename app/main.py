@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 from nicegui import ui, run, app as nicegui_app
 
 from app.database import get_db, init_db
-from app import auth, pwa, theme
+from app import auth, pwa, theme, tours
 from app.backup import nightly_backup
 from app.services import push_service
 from app.services.task_service import LOCAL_TZ
@@ -26,7 +26,7 @@ from app.services.check_service import KIND_PHOTO, purge_stale_checks
 from app.services.photo_service import photo_file
 from app.pages import (
     login_page, tasks_page, add_task_page, groceries_page,
-    review_page, feedback_page, users_page, manage_tasks_page, days_off_page, stats_page,
+    review_page, feedback_page, users_page, manage_tasks_page, days_off_page, stats_page, help_page,
 )
 
 
@@ -138,6 +138,14 @@ def users():
         users_page.render(user)
 
 
+@ui.page("/help")
+def how_to_use(tour: str | None = None):
+    """'Cómo usar la app': the guided tours. ?tour=<key> starts one (links from the news)."""
+    user = _page_user()
+    if user:
+        help_page.render(user, start=tour)
+
+
 @nicegui_app.get("/photos/{check_id}", include_in_schema=False)
 async def task_photo(check_id: int):
     """
@@ -184,6 +192,7 @@ migration_log.addFilter(lambda record: record.getMessage().startswith("Running u
 init_db()  # Create the tables, or apply new migrations (app/migrations/)
 pwa.setup()  # Installable app: manifest, service worker, install banner
 theme.setup()  # Colors, font, rounded cards and buttons (app/theme.py)
+tours.setup()  # The guided tour's script on every page (app/tours.py)
 
 # Delete the checks nobody rated in time, with their photos: once at start-up,
 # then every hour (see PENDING_KEEP_DAYS in app/services/check_service.py).
