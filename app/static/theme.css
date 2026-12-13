@@ -240,3 +240,149 @@ body {
   from { transform: translateY(16px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
+
+/* ---------- "Hay novedades · Actualizar" (app/live.py) ---------- */
+
+.hogar-live-prompt {
+  position: fixed;
+  top: calc(76px + env(safe-area-inset-top));
+  left: 0;
+  right: 0;
+  z-index: 2500;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;  /* only the button takes taps */
+  animation: hogar-snackbar-in 0.2s ease-out;
+}
+
+.hogar-live-prompt .q-btn {
+  pointer-events: auto;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+}
+
+/* ---------- Hoy | Semana switch on Tareas ---------- */
+
+.hogar-toggle {
+  border: 1px solid var(--hogar-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+/* ---------- Charts (stats page) ---------- */
+
+:root {
+  --chart-series: #4f46e5;   /* checked with the dataviz validator, >= 3:1 on the card */
+  --chart-track: #e0e7ff;    /* a lighter step of the same hue */
+}
+
+/* Meter: how many of a task's days it was left undone */
+.hogar-meter {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--chart-track);
+  overflow: hidden;
+}
+
+.hogar-meter__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--chart-series);
+}
+
+/* "Ver los datos": a chart's numbers as a table */
+.hogar-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hogar-data-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--hogar-muted);
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--hogar-border);
+}
+
+.hogar-data-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--hogar-border);
+}
+
+/* ---------- A row of chips that scrolls sideways ("Lo de siempre") ---------- */
+
+.hogar-chip-scroll {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  scrollbar-width: none;
+}
+
+.hogar-chip-scroll::-webkit-scrollbar { display: none; }
+
+.hogar-chip-scroll .q-chip { flex-shrink: 0; margin: 0; }
+
+/* =======================================================================
+   Dark mode. Quasar puts .body--dark on <body> (automatic with the phone's
+   setting, or chosen in the avatar menu; see theme.py). The page colors
+   come from the tokens; the few light-only color classes the pages use
+   get their dark versions here, so pages don't need dark variants.
+   ======================================================================= */
+
+body.body--dark {
+  --hogar-bg: #0f1117;
+  --hogar-surface: #1b1e2a;   /* cards; the chart colors are validated on it */
+  --hogar-border: #2e3242;
+  --hogar-text: #e7e9f0;
+  --hogar-muted: #9a9fb2;
+  --hogar-primary-text: #a5b4fc;  /* indigo as text: lighter, to read on dark */
+  --chart-series: #818cf8;
+  --chart-track: #312e81;
+  background: var(--hogar-bg);
+  color: var(--hogar-text);
+}
+
+/* Quasar's color classes are !important inside a CSS layer, which nothing
+   outside it can beat; but they read color variables, which can be set on
+   the colored element itself: */
+body.body--dark .text-primary { --q-primary: var(--hogar-primary-text); }  /* indigo as text */
+body.body--dark .text-subtle,
+body.body--dark .bg-subtle { --q-subtle: #b4b8c8; }
+body.body--dark .bg-surface { --q-surface: var(--hogar-surface); }
+body.body--dark .q-circular-progress__track { stroke: var(--hogar-border); }
+
+body.body--dark .hogar-nav__item--active { color: var(--hogar-primary-text); }
+body.body--dark .hogar-nav__item--active .hogar-nav__icon {
+  background: color-mix(in srgb, var(--hogar-primary-text) 18%, transparent);
+}
+
+body.body--dark .pill-neutral { background: #2a2e3d; color: #c9ccd8; }
+body.body--dark .pill-info    { background: #312e81; color: #c7d2fe; }
+body.body--dark .pill-success { background: #14532d; color: #bbf7d0; }
+body.body--dark .pill-warning { background: #713f12; color: #fde68a; }
+body.body--dark .pill-danger  { background: #7f1d1d; color: #fecaca; }
+
+body.body--dark .hogar-snackbar { background: #2e3242; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+
+/* Tailwind colors used by the pages */
+body.body--dark .text-gray-800 { color: var(--hogar-text); }
+body.body--dark .text-gray-500,
+body.body--dark .text-gray-400 { color: var(--hogar-muted); }
+body.body--dark .text-gray-300 { color: #4b5064; }
+body.body--dark .bg-gray-50,
+body.body--dark .bg-gray-100 { background-color: #232736; }
+body.body--dark .bg-red-50 { background-color: rgba(127, 29, 29, 0.35); }
+body.body--dark .text-red-800 { color: #fca5a5; }
+body.body--dark .bg-amber-50 { background-color: rgba(120, 53, 15, 0.35); }
+body.body--dark .bg-amber-100 { background-color: rgba(120, 53, 15, 0.6); }
+body.body--dark .border-amber-200 { border-color: #78350f; }
+body.body--dark .text-amber-700,
+body.body--dark .text-amber-800,
+body.body--dark .text-amber-900 { color: #fcd34d; }
+body.body--dark .bg-indigo-50 { background-color: rgba(49, 46, 129, 0.45); }
+body.body--dark .border-indigo-200 { border-color: #3730a3; }
+body.body--dark .text-green-800 { color: #86efac; }

@@ -4,7 +4,7 @@ Database models — Python classes that map to SQLite tables.
 Each class = one table. Each class attribute = one column.
 SQLAlchemy generates the SQL for us automatically.
 """
-from datetime import datetime, timezone
+from datetime import datetime
 from sqlalchemy import (
     Column, Integer, String, Date, DateTime, Boolean, ForeignKey, JSON, Text,
     UniqueConstraint,
@@ -44,7 +44,7 @@ class User(Base):
     password_hash = Column(String(200), nullable=False)
     avatar_color = Column(String(20), default="blue")  # for UI badges
     # One of ROLES. Users that existed before roles were added became admins
-    # (see _add_missing_columns in database.py).
+    # (see the baseline migration, app/migrations/versions/0001_baseline.py).
     role = Column(String(20), nullable=False, default=ROLE_HOUSEKEEPER)
     # Deactivated users can't log in, but their history is kept.
     is_active = Column(Boolean, nullable=False, default=True)
@@ -101,7 +101,13 @@ class Task(Base):
     is_active = Column(Boolean, default=True)  # Soft-delete flag
     created_at = Column(DateTime, default=datetime.utcnow)
 
+    # Whose task it is. None = anyone's (shown to everyone). An assigned task
+    # only shows on that person's list (admins and managers see all of them),
+    # and only unassigned or housekeeper tasks are drawn for photo checks.
+    assigned_to_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
     logs = relationship("TaskLog", back_populates="task", cascade="all, delete-orphan")
+    assigned_to = relationship("User")
 
     def __repr__(self):
         return f"<Task {self.name} ({self.frequency_type})>"
@@ -174,6 +180,73 @@ class TaskCheck(Base):
         return f"<TaskCheck {self.day} {self.kind}#{self.slot} task={self.task_id}>"
 
 
+class CheckDraw(Base):
+    """
+    A day whose checks have been drawn (see check_service.ensure_daily_checks).
+
+    Kept apart from the checks themselves, so that deleting a day's checks
+    (an admin on the Revisión page) doesn't make the app draw new ones.
+    """
+    __tablename__ = "check_draws"
+
+    day = Column(Date, primary_key=True)  # local calendar day (LOCAL_TZ)
+    drawn_at = Column(DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<CheckDraw {self.day}>"
+
+
+# ============================================================
+# DAYS OFF  (days the housekeeper doesn't work)
+# ============================================================
+class DayOff(Base):
+    """
+    A day the housekeeper doesn't work: no checks are drawn, no morning
+    reminder is sent, and the day doesn't count as missed in the stats.
+    Admins and managers mark them on the "Días libres" page.
+    """
+    __tablename__ = "days_off"
+
+    day = Column(Date, primary_key=True)  # local calendar day (LOCAL_TZ)
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<DayOff {self.day}>"
+
+
+# ============================================================
+# PUSH NOTIFICATIONS
+# ============================================================
+class PushSubscription(Base):
+    """
+    One phone (or browser) that turned notifications on, for one user.
+    The endpoint is the address of that phone at its push service (Google,
+    Apple, Mozilla); p256dh and auth encrypt the messages for it.
+    See app/services/push_service.py.
+    """
+    __tablename__ = "push_subscriptions"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    endpoint = Column(String(500), nullable=False, unique=True)
+    p256dh = Column(String(200), nullable=False)
+    auth = Column(String(100), nullable=False)
+    user_agent = Column(String(300), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<PushSubscription user={self.user_id}>"
+
+
+class AppState(Base):
+    """Small values the app must remember across restarts (e.g. the last reminder sent)."""
+    __tablename__ = "app_state"
+
+    key = Column(String(50), primary_key=True)
+    value = Column(String(200), nullable=True)
+
+
 # ============================================================
 # GROCERY_ITEMS  (the "library" of all known items)
 # ============================================================
@@ -208,6 +281,8 @@ class ActiveShoppingItem(Base):
     added_at = Column(DateTime, default=datetime.utcnow)
     is_purchased = Column(Boolean, default=False, index=True)
     purchased_at = Column(DateTime, nullable=True)
+    # Quantity or details for this time, e.g. "2 L, sin lactosa" (optional)
+    note = Column(String(100), nullable=True)
 
     item = relationship("GroceryItem", back_populates="shopping_entries")
     added_by = relationship("User", back_populates="shopping_additions")

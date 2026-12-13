@@ -7,8 +7,9 @@ Key responsibilities:
   - Adding items to the active list (creating new GroceryItem rows when needed).
   - Marking items as purchased (which increments the popularity counter).
 """
+import re
 from datetime import datetime
-from sqlalchemy import or_, func
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import GroceryItem, ActiveShoppingItem
@@ -180,3 +181,87 @@ def remove_from_active_list(db: Session, active_item_id: int) -> None:
     )
     if entry:
         db.delete(entry)
+
+def list_fingerprint(db: Session) -> tuple:
+    """Changes whenever the shopping list does (live updates, see app/live.py)."""
+    return tuple(
+        tuple(row) for row in db.query(ActiveShoppingItem.id, ActiveShoppingItem.note)
+        .filter(ActiveShoppingItem.is_purchased.is_(False))
+        .order_by(ActiveShoppingItem.id)
+    )
+
+
+NOTE_MAX_LENGTH = 100
+
+
+def set_note(db: Session, active_item_id: int, note: str) -> None:
+    """Quantity or details for an item on the list ("2 L, sin lactosa"); empty removes it."""
+    entry = db.get(ActiveShoppingItem, active_item_id)
+    if entry is None or entry.is_purchased:
+        raise ValueError("Ese artículo ya no está en la lista")
+    note = (note or "").strip()
+    if len(note) > NOTE_MAX_LENGTH:
+        raise ValueError(f"La nota puede tener hasta {NOTE_MAX_LENGTH} caracteres")
+    entry.note = note or None
+
+
+def usual_items_not_on_list(db: Session, limit: int = 8) -> list[GroceryItem]:
+    """The most often bought items that aren't on the list now (one-tap suggestions)."""
+    on_list = db.query(ActiveShoppingItem.item_id).filter(ActiveShoppingItem.is_purchased.is_(False))
+    return (
+        db.query(GroceryItem)
+        .filter(GroceryItem.purchase_count > 0, GroceryItem.id.not_in(on_list))
+        .order_by(GroceryItem.purchase_count.desc(), GroceryItem.name)
+        .limit(limit)
+        .all()
+    )
+
+
+def share_text(db: Session, category_order: list[str]) -> str:
+    """The list as a message to send (WhatsApp, ...), one line per category."""
+    by_category: dict[str, list[str]] = {}
+    for entry in get_active_list(db):
+        name = f"{entry.item.name} ({entry.note})" if entry.note else entry.item.name
+        by_category.setdefault(entry.item.category, []).append(name)
+
+    def order(category):
+        return (category_order.index(category) if category in category_order else len(category_order), category)
+
+    lines = ["🛒 Lista de compras"]
+    lines += [f"• {category}: {', '.join(sorted(names, key=str.lower))}"
+              for category, names in sorted(by_category.items(), key=lambda pair: order(pair[0]))]
+    return "\n".join(lines)
+
+
+def set_item_category(db: Session, item_name: str, category: str) -> None:
+    """Move a catalog item to another category (the ⋮ menu's "Cambiar categoría")."""
+    if category not in CATEGORIES:
+        raise ValueError("Categoría no válida")
+    item = db.query(GroceryItem).filter(func.lower(GroceryItem.name) == item_name.strip().lower()).first()
+    if item is None:
+        raise ValueError("Ese artículo no está en el catálogo")
+    item.category = category
+
+
+# Words people start with when they dictate ("agrega leche y huevos")
+_SPOKEN_PREFIX = re.compile(
+    r"^\s*(agrega(r|me)?|añade|añadir|pon(er|me)?|anota(r)?|compra(r)?|necesito|necesitamos|"
+    r"hay que comprar|falta(n)?)\b[\s:,]*",
+    re.IGNORECASE,
+)
+_SPOKEN_SEPARATORS = re.compile(r"\s*(?:,|;|\.|\by\b|\be\b|\btambién\b|\bademás\b)\s*", re.IGNORECASE)
+
+
+def split_spoken_list(text: str) -> list[str]:
+    """
+    Turn what someone said into item names:
+    "Agrega leche, huevos y pan dulce" -> ["Leche", "Huevos", "Pan dulce"].
+    """
+    text = _SPOKEN_PREFIX.sub("", text or "")
+    items, seen = [], set()
+    for part in _SPOKEN_SEPARATORS.split(text):
+        part = part.strip(" .")
+        if part and part.lower() not in seen:
+            seen.add(part.lower())
+            items.append(part[0].upper() + part[1:])
+    return items

@@ -7,6 +7,7 @@ Key responsibilities:
   - Listing tasks that are still pending today.
 """
 from datetime import datetime, date, time, timedelta, timezone
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.models import Task, TaskLog
@@ -255,13 +256,25 @@ def is_task_due_today(task: Task, today: date | None = None) -> bool:
 
 # --- Queries the UI will call ---
 
-def get_pending_tasks_today(db: Session) -> list[Task]:
+def _active_tasks(db: Session, for_user_id: int | None = None):
+    """
+    Active tasks; with `for_user_id`, only those that person should do:
+    unassigned ones (anyone's) and those assigned to them.
+    """
+    q = db.query(Task).filter(Task.is_active.is_(True))
+    if for_user_id is not None:
+        q = q.filter(or_(Task.assigned_to_user_id.is_(None), Task.assigned_to_user_id == for_user_id))
+    return q
+
+
+def get_pending_tasks_today(db: Session, for_user_id: int | None = None) -> list[Task]:
     """
     Return tasks that are due today and not yet completed within their period,
-    ordered: specific-date tasks first, flexible tasks second.
+    ordered: specific-date tasks first, flexible tasks second. With
+    `for_user_id`, only that person's (see _active_tasks).
     """
     today = datetime.now(LOCAL_TZ).date()
-    candidates = db.query(Task).filter(Task.is_active.is_(True)).all()
+    candidates = _active_tasks(db, for_user_id).all()
     due_today = [t for t in candidates if is_task_due_today(t, today)]
 
     # For each task check completion against its own period (not just today).
@@ -281,14 +294,15 @@ def get_pending_tasks_today(db: Session) -> list[Task]:
     return pending
 
 
-def get_completed_tasks_for_today(db: Session) -> list[tuple[Task, TaskLog]]:
+def get_completed_tasks_for_today(db: Session, for_user_id: int | None = None) -> list[tuple[Task, TaskLog]]:
     """
     Return (Task, most-recent TaskLog) for every task that is due today but
     already completed within its own period. Ordered same as pending: specific
-    date tasks first, flexible tasks after.
+    date tasks first, flexible tasks after. With `for_user_id`, only that
+    person's (see _active_tasks).
     """
     today = datetime.now(LOCAL_TZ).date()
-    candidates = db.query(Task).filter(Task.is_active.is_(True)).all()
+    candidates = _active_tasks(db, for_user_id).all()
     due_today = [t for t in candidates if is_task_due_today(t, today)]
 
     result = []
@@ -360,6 +374,7 @@ def create_task(
     description: str,
     frequency_type: str,
     frequency_config: dict,
+    assigned_to_user_id: int | None = None,
 ) -> Task:
     """Create a new task definition."""
     task = Task(
@@ -367,8 +382,97 @@ def create_task(
         description=description.strip(),
         frequency_type=frequency_type,
         frequency_config=frequency_config,
+        assigned_to_user_id=assigned_to_user_id,
         is_active=True,
     )
     db.add(task)
     db.flush()
     return task
+
+
+def update_task(
+    db: Session,
+    task_id: int,
+    name: str,
+    description: str,
+    frequency_type: str,
+    frequency_config: dict,
+    assigned_to_user_id: int | None = None,
+) -> Task:
+    """Change a task. Its history (completions, reviews) is kept."""
+    task = db.get(Task, task_id)
+    if task is None or not task.is_active:
+        raise ValueError("Tarea no encontrada")
+    task.name = name.strip()
+    task.description = description.strip()
+    task.frequency_type = frequency_type
+    task.frequency_config = frequency_config
+    task.assigned_to_user_id = assigned_to_user_id
+    return task
+
+
+def tasks_due_on(db: Session, day: date, for_user_id: int | None = None) -> list[Task]:
+    """Fixed-day tasks due on `day`, by name (the weekly view). See _active_tasks for `for_user_id`."""
+    due = [t for t in _active_tasks(db, for_user_id)
+           if t.frequency_type in SPECIFIC_DATE_TYPES and is_task_due_today(t, day)]
+    return sorted(due, key=lambda t: t.name.lower())
+
+
+def get_active_tasks(db: Session) -> list[Task]:
+    """Every active task, by name (the admin's "Todas las tareas" page)."""
+    return db.query(Task).filter(Task.is_active.is_(True)).order_by(func.lower(Task.name)).all()
+
+
+# --- How a frequency reads in the app ---
+
+FREQUENCY_LABELS = {
+    "once": "Una vez",
+    "daily": "Diario",
+    "weekly": "Semanal",
+    "specific_days": "Días específicos",
+    "monthly": "Mensual",
+    "weekly_any": "Semanal (libre)",
+    "monthly_any": "Mensual (libre)",
+    "bimonthly_any": "Bimestral (libre)",
+    "every_x_days": "Cada X días",
+}
+
+WEEKDAY_SHORT = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+WEEKDAY_NAMES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+MONTH_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+def frequency_label(frequency_type: str, config: dict | None, detailed: bool = False) -> str:
+    """
+    "Diario", "Cada 10 días", ... With `detailed`, also when exactly:
+    "Semanal · lunes", "Lun · Mié · Vie", "Mensual · día 5", "Una vez · 20 ago".
+    """
+    config = config or {}
+    if frequency_type == "every_x_days":
+        return f"Cada {config.get('days', '?')} días"
+    label = FREQUENCY_LABELS.get(frequency_type, frequency_type)
+    if not detailed:
+        return label
+    try:
+        if frequency_type == "weekly":
+            return f"{label} · {WEEKDAY_NAMES[config['weekday']]}"
+        if frequency_type == "specific_days":
+            return " · ".join(WEEKDAY_SHORT[d] for d in sorted(config.get("weekdays", [])))
+        if frequency_type == "monthly":
+            return f"{label} · día {config['day']}"
+        if frequency_type == "once":
+            d = date.fromisoformat(config["date"])
+            return f"{label} · {d.day} {MONTH_SHORT[d.month - 1]}"
+    except (KeyError, IndexError, ValueError, TypeError):
+        pass  # incomplete config: the plain label will do
+    return label
+
+
+def tasks_fingerprint(db: Session) -> tuple:
+    """Changes whenever a task or a completion does (live updates, see app/live.py)."""
+    tasks = tuple(tuple(row) for row in db.query(
+        Task.id, Task.name, Task.description, Task.frequency_type, Task.frequency_config, Task.is_active,
+        Task.assigned_to_user_id,
+    ).order_by(Task.id))
+    completions = tuple(db.query(func.count(TaskLog.id), func.max(TaskLog.id)).one())
+    return tasks, completions

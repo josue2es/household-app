@@ -75,3 +75,14 @@
   background: #4f46e5;
   color: #fff;
 }
+
+/* Dark mode: the app's own (body.body--dark), or the phone's on pages without it */
+body.body--dark .pwa-install { background: #1b1e2a; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); }
+body.body--dark .pwa-install__title { color: #e7e9f0; }
+body.body--dark .pwa-install__body { color: #9a9fb2; }
+body.body--dark .pwa-install__share { color: #a5b4fc; }
+@media (prefers-color-scheme: dark) {
+  body:not(.body--light) .pwa-install { background: #1b1e2a; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); }
+  body:not(.body--light) .pwa-install__title { color: #e7e9f0; }
+  body:not(.body--light) .pwa-install__body { color: #9a9fb2; }
+}

@@ -15,9 +15,14 @@ How it works:
      comment (`review_check`).
   3. The housekeeper reads the ratings and comments (`get_feedback`).
 
+Checks nobody rated are deleted PENDING_KEEP_DAYS after their day, with
+their photos (`purge_stale_checks`); an admin can also delete one sooner
+(`delete_check`). Rated checks are kept: they're the housekeeper's history.
+
 Only tasks with a fixed day (SPECIFIC_DATE_TYPES: daily, weekly, ...) are
 drawn: a flexible "any day this month" task might not be planned for today.
 """
+import logging
 import random
 from datetime import date, datetime, timedelta
 
@@ -26,7 +31,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Task, TaskCheck
+from app.models import ROLE_HOUSEKEEPER, Task, TaskCheck, CheckDraw, User
+from app.services.day_off_service import is_day_off
 from app.services.photo_service import save_photo, delete_photo
 from app.services.task_service import (
     LOCAL_TZ,
@@ -42,10 +48,13 @@ KIND_INSPECTION = "inspection"
 PHOTO_CHECKS_PER_DAY = 2
 INSPECTIONS_PER_DAY = 2
 
-# Unrated checks older than this no longer count as pending for the manager.
-REVIEW_WINDOW_DAYS = 14
+# Unrated checks are deleted this many days after their day: a check from
+# Monday can still be rated on Tuesday and Wednesday, and is gone on Thursday.
+PENDING_KEEP_DAYS = 2
 
 MIN_RATING, MAX_RATING = 1, 5
+
+log = logging.getLogger("household.checks")
 
 
 def local_today() -> date:
@@ -57,28 +66,41 @@ def local_today() -> date:
 def ensure_daily_checks(day: date | None = None) -> None:
     """
     Draw the day's checks if that hasn't happened yet. Safe to call on
-    every page load: once a day has checks, it does nothing.
+    every page load: once a day has been drawn, it does nothing, even if
+    an admin deleted that day's checks afterwards (see CheckDraw).
 
     Unlike the other functions here it opens its own DB session, because
     it must be able to roll back on its own: if another process (e.g. the
     MCP server) draws the same day at the same moment, our insert hits the
-    unique constraints on TaskCheck and we simply keep their draw.
+    unique constraints on CheckDraw and TaskCheck and we keep their draw.
     """
     day = day or local_today()
     try:
         with get_db() as db:
-            if db.query(TaskCheck.id).filter(TaskCheck.day == day).first():
+            if db.get(CheckDraw, day) is not None:
                 return
-            for check in _draw(db, day):
-                db.add(check)
+            if db.query(TaskCheck.id).filter(TaskCheck.day == day).first():
+                # Drawn before check_draws existed: just record it.
+                db.add(CheckDraw(day=day))
+                return
+            if is_day_off(db, day):
+                return  # the housekeeper's day off: nothing to check
+            checks = _draw(db, day)
+            if checks:  # nothing to draw yet: try again on the next visit
+                db.add(CheckDraw(day=day))
+                db.add_all(checks)
     except IntegrityError:
         pass  # someone else drew this day first
 
 
 def _draw(db: Session, day: date) -> list[TaskCheck]:
+    # Only the housekeepers' work is checked: tasks assigned to an admin or
+    # a manager (e.g. "pay the electricity bill") are never drawn.
+    housekeepers = {uid for (uid,) in db.query(User.id).filter(User.role == ROLE_HOUSEKEEPER)}
     candidates = [
         t for t in db.query(Task).filter(Task.is_active.is_(True)).all()
         if t.frequency_type in SPECIFIC_DATE_TYPES and is_task_due_today(t, day)
+        and (t.assigned_to_user_id is None or t.assigned_to_user_id in housekeepers)
     ]
     random.shuffle(candidates)
 
@@ -236,7 +258,8 @@ def review_check(db: Session, check_id: int, reviewer_id: int, rating: int, comm
 def _pending_filter(today: date):
     """SQL condition for checks that wait on a manager (see pending_review_*)."""
     return (
-        (TaskCheck.day >= today - timedelta(days=REVIEW_WINDOW_DAYS))
+        # Older ones are about to be deleted (purge_stale_checks).
+        (TaskCheck.day >= today - timedelta(days=PENDING_KEEP_DAYS))
         & TaskCheck.rating.is_(None)
         & (
             # Today's inspections, still to be done.
@@ -277,6 +300,58 @@ def average_rating(db: Session, since: date) -> tuple[float | None, int]:
     return (float(avg) if avg is not None else None), count
 
 
+# --- Deleting checks ---
+
+def delete_check(db: Session, check_id: int) -> str | None:
+    """
+    Delete a check nobody has rated yet (an admin's "Eliminar" on the
+    Revisión page). If the housekeeper already completed the task, it stays
+    completed. Returns the check's photo path (to delete), if any.
+    """
+    check = db.get(TaskCheck, check_id)
+    if check is None:
+        raise ValueError("Revisión no encontrada")
+    if check.rating is not None:
+        raise ValueError("Esta revisión ya fue evaluada")
+    photo_path = check.photo_path
+    db.delete(check)
+    return photo_path
+
+
+def delete_unrated_checks_of_task(db: Session, task_id: int) -> list[str]:
+    """
+    When a task is deleted: its checks nobody rated go too (rated ones stay
+    in the history). Returns their photo paths (to delete).
+    """
+    checks = db.query(TaskCheck).filter(TaskCheck.task_id == task_id, TaskCheck.rating.is_(None)).all()
+    photo_paths = [c.photo_path for c in checks if c.photo_path]
+    for check in checks:
+        db.delete(check)
+    return photo_paths
+
+
+def purge_stale_checks(today: date | None = None) -> int:
+    """
+    Delete the checks nobody rated within PENDING_KEEP_DAYS after their day,
+    with their photos. Returns how many were deleted. Opens its own DB session.
+    """
+    today = today or local_today()
+    with get_db() as db:
+        stale = db.query(TaskCheck).filter(
+            TaskCheck.rating.is_(None),
+            TaskCheck.day < today - timedelta(days=PENDING_KEEP_DAYS),
+        ).all()
+        photo_paths = [check.photo_path for check in stale]
+        for check in stale:
+            db.delete(check)
+    # Only once the deletion is committed: a failed commit keeps the photos.
+    for path in photo_paths:
+        delete_photo(path)
+    if stale:
+        log.info("Deleted %d check(s) not rated within %d days", len(stale), PENDING_KEEP_DAYS)
+    return len(stale)
+
+
 # --- The housekeeper's feedback ---
 
 def get_feedback(db: Session, since: date) -> list[TaskCheck]:
@@ -301,3 +376,19 @@ def mark_feedback_seen(db: Session, check_ids: list[int]) -> None:
         db.query(TaskCheck).filter(
             TaskCheck.id.in_(check_ids), TaskCheck.seen_at.is_(None)
         ).update({TaskCheck.seen_at: datetime.utcnow()}, synchronize_session=False)
+
+
+# --- Live updates (see app/live.py) ---
+
+def checks_fingerprint(db: Session, day: date) -> tuple:
+    """Changes whenever one of the day's checks does: a photo, a rating, a deletion."""
+    return tuple(tuple(row) for row in db.query(
+        TaskCheck.id, TaskCheck.photo_path, TaskCheck.rating, TaskCheck.comment, TaskCheck.reviewed_at,
+    ).filter(TaskCheck.day == day).order_by(TaskCheck.id))
+
+
+def feedback_fingerprint(db: Session, since: date) -> tuple:
+    """Changes whenever a rating since that day does."""
+    return tuple(tuple(row) for row in db.query(
+        TaskCheck.id, TaskCheck.rating, TaskCheck.comment, TaskCheck.reviewed_at,
+    ).filter(TaskCheck.day >= since, TaskCheck.rating.isnot(None)).order_by(TaskCheck.id))

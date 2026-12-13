@@ -9,6 +9,7 @@ from datetime import timedelta
 from nicegui import ui
 
 from app.database import get_db
+from app.live import LiveView
 from app.ui_helpers import mobile_layout, photo_view, photo_url, stars, format_day, pill, empty_state
 from app.services.check_service import (
     KIND_PHOTO,
@@ -16,6 +17,7 @@ from app.services.check_service import (
     get_feedback,
     mark_feedback_seen,
     average_rating,
+    feedback_fingerprint,
 )
 
 # How far back the list goes.
@@ -26,7 +28,14 @@ KIND_LABELS = {KIND_PHOTO: "Tu foto"}  # anything else is an inspection
 
 def render(user: dict):
     with mobile_layout("Evaluaciones", active_tab="feedback"):
-        _build_page()
+        content = ui.refreshable(_build_page)
+        content()
+
+        def fingerprint():
+            with get_db() as db:
+                return feedback_fingerprint(db, local_today() - timedelta(days=FEEDBACK_DAYS))
+
+        LiveView(fingerprint, content.refresh)  # a new rating shows up on its own
 
 
 def _build_page():
