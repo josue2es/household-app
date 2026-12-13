@@ -7,7 +7,7 @@ from app.database import get_db
 from app.live import LiveView
 from app.services.push_service import notify_new_photo
 from app.services.day_off_service import days_off_between, is_day_off
-from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER
+from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, Task
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, local_time, show_error,
     format_day, section_title, pill, check_circle_button, undo_snackbar, tour_target,
@@ -26,16 +26,17 @@ from app.services.task_service import (
     LOCAL_TZ,
     SPECIFIC_DATE_TYPES,
     FLEXIBLE_TYPES,
-    get_pending_tasks_today,
-    get_completed_tasks_for_today,
+    _active_tasks,
+    get_tasks_for_today,
     get_flexible_urgency,
     complete_task,
     undo_task_completion,
-    get_completion_on,
+    get_completions_on,
+    is_task_due_today,
     tasks_fingerprint,
     frequency_label,
-    tasks_due_on,
 )
+from sqlalchemy.orm import joinedload
 
 
 def render(user: dict):
@@ -86,13 +87,34 @@ def _build_page(user: dict, view: dict, refresh):
     today = datetime.now(LOCAL_TZ).date()
 
     # The housekeeper's first visit of the day draws the day's checks.
-    if user["role"] == ROLE_HOUSEKEEPER:
+    is_housekeeper = user["role"] == ROLE_HOUSEKEEPER
+    if is_housekeeper:
         ensure_daily_checks(today)
 
+    # Housekeepers see their own tasks and everyone's (unassigned) ones;
+    # admins and managers see all of them, with who each one is for.
+    for_user = user["id"] if is_housekeeper else None
+
     with get_db() as db:
+        checks = get_checks(db, today, KIND_PHOTO)
+        pending, completed = get_tasks_for_today(db, for_user, today, load_assignee=True, load_user=True)
+        flexible_pending = [t for t in pending if t.frequency_type in FLEXIBLE_TYPES]
+        urgency = get_flexible_urgency(db, flexible_pending, today)
+        day_off = is_day_off(db, today)
+
+        completed_by_task = {t.id: log for t, log in completed}
+        pending_ids = {t.id for t in pending}
+        # Only query completions separately if a photo check's task wasn't in today's
+        # lists at all (e.g. a task completed before being unassigned/deactivated).
+        missing_check_ids = [
+            c.task_id for c in checks
+            if c.task_id not in completed_by_task and c.task_id not in pending_ids
+        ]
+        extra_done = get_completions_on(db, missing_check_ids, today) if missing_check_ids else {}
+
         photo_checks = []
-        for check in get_checks(db, today, KIND_PHOTO):
-            done = get_completion_on(db, check.task_id, today)
+        for check in checks:
+            done = completed_by_task.get(check.task_id) or extra_done.get(check.task_id)
             photo_checks.append({
                 "id": check.id,
                 "task_id": check.task_id,
@@ -107,55 +129,36 @@ def _build_page(user: dict, view: dict, refresh):
                 "comment": check.comment or "",
                 "reviewer": check.reviewed_by.name if check.reviewed_by else "",
             })
-    # Photo tasks get their own section, so leave them out of the lists below.
-    photo_task_ids = {c["task_id"] for c in photo_checks}
+        # Photo tasks get their own section, so leave them out of the lists below.
+        photo_task_ids = {c["task_id"] for c in photo_checks}
 
-    # Housekeepers see their own tasks and everyone's (unassigned) ones;
-    # admins and managers see all of them, with who each one is for.
-    is_housekeeper = user["role"] == ROLE_HOUSEKEEPER
-    for_user = user["id"] if is_housekeeper else None
-
-    def assignee(task) -> str | None:
-        return _assignee_label(task, user)
-
-    with get_db() as db:
-        pending = get_pending_tasks_today(db, for_user)
-        flexible_pending = [t for t in pending if t.frequency_type in FLEXIBLE_TYPES]
-        urgency = get_flexible_urgency(db, flexible_pending, today)
         pending_data = [
             (
                 t.id, t.name, t.description, t.frequency_type, t.frequency_config or {},
                 urgency.get(t.id, (None, False))[0],   # days_remaining
                 urgency.get(t.id, (None, False))[1],   # is_overdue
-                assignee(t),
+                _assignee_label(t, user),
             )
             for t in pending
+            if t.id not in photo_task_ids
         ]
-
-    with get_db() as db:
-        completed = get_completed_tasks_for_today(db, for_user)
         completed_data = [
             (task.id, task.name, task.frequency_type, task.frequency_config or {},
              log.id, log.user.name, log.user.avatar_color, log.completed_at)
             for task, log in completed
+            if task.id not in photo_task_ids
         ]
-
-    pending_data = [row for row in pending_data if row[0] not in photo_task_ids]
-    completed_data = [row for row in completed_data if row[0] not in photo_task_ids]
 
     # Split pending into specific-date vs flexible
     scheduled = [row for row in pending_data if row[3] in SPECIFIC_DATE_TYPES]
     flexible  = [row for row in pending_data if row[3] not in SPECIFIC_DATE_TYPES]
-
-    with get_db() as db:
-        day_off = is_day_off(db, today)
 
     if day_off:
         with ui.card().classes("w-full p-4 bg-indigo-50 border-indigo-200"):
             with ui.row().classes("items-center gap-3 no-wrap"):
                 ui.icon("beach_access", size="28px").classes("text-primary")
                 with ui.column().classes("gap-0"):
-                    if user["role"] == ROLE_HOUSEKEEPER:
+                    if is_housekeeper:
                         ui.label("Hoy es tu día libre").classes("font-semibold")
                         ui.label("No hay revisiones hoy. ¡Descansa!").classes("text-sm text-muted")
                     else:
@@ -231,17 +234,23 @@ def _build_week(user: dict):
 
     with get_db() as db:
         days_off = days_off_between(db, days[0], days[-1])
-        done_today = {task.id for task, _ in get_completed_tasks_for_today(db, for_user)}
+        candidates = _active_tasks(db, for_user).options(joinedload(Task.assigned_to)).all()
+        pending, completed = get_tasks_for_today(db, for_user, today, candidates=candidates, load_user=False)
+        done_today = {task.id for task, _ in completed}
+
+        fixed = sorted(
+            (t for t in candidates if t.frequency_type in SPECIFIC_DATE_TYPES),
+            key=lambda t: t.name.lower(),
+        )
         # Daily tasks are the same every day: listed once, so each day shows what's special
-        everyday = [(t.name, _assignee_label(t, user)) for t in tasks_due_on(db, today, for_user)
-                    if t.frequency_type == "daily"]
+        everyday = [(t.name, _assignee_label(t, user)) for t in fixed if t.frequency_type == "daily"]
+        non_daily = [t for t in fixed if t.frequency_type != "daily"]
         plan = [
             (day, [(t.id, t.name, frequency_label(t.frequency_type, t.frequency_config, detailed=True),
-                    _assignee_label(t, user)) for t in tasks_due_on(db, day, for_user)
-                   if t.frequency_type != "daily"])
+                    _assignee_label(t, user)) for t in non_daily if is_task_due_today(t, day)])
             for day in days
         ]
-        flexible = [t for t in get_pending_tasks_today(db, for_user) if t.frequency_type in FLEXIBLE_TYPES]
+        flexible = [t for t in pending if t.frequency_type in FLEXIBLE_TYPES]
         urgency = get_flexible_urgency(db, flexible, today)
         deadlines = [
             (t.name, urgency.get(t.id, (None, False)), _assignee_label(t, user))

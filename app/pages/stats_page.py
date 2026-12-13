@@ -13,8 +13,8 @@ from nicegui import ui
 
 from app import auth
 from app.database import get_db
-from app.services.check_service import average_rating, local_today
-from app.services.stats_service import most_skipped, weekly
+from app.services.check_service import local_today
+from app.services.stats_service import summary
 from app.ui_helpers import MONTH_NAMES, empty_state, mobile_layout, tour_target
 
 WEEKS = 8
@@ -28,9 +28,7 @@ def render(user: dict):
     with mobile_layout("Estadísticas", active_tab="stats", back=auth.home_page(user["role"])):
         today = local_today()
         with get_db() as db:
-            weeks = weekly(db, today, WEEKS)
-            skipped = most_skipped(db, today)
-            avg, rated = average_rating(db, today - timedelta(days=29))
+            weeks, skipped, avg, rated = summary(db, today, WEEKS)
 
         if not any(w.due for w in weeks) and not rated:
             empty_state("insights", "Aún no hay datos",

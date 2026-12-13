@@ -26,7 +26,7 @@ from app.ui_helpers import (
     refresh_nav, tour_target,
 )
 from app.services.photo_service import delete_photo
-from app.services.task_service import get_completion_on, tasks_fingerprint
+from app.services.task_service import get_completions_on, tasks_fingerprint
 from app.services.check_service import (
     KIND_PHOTO,
     KIND_INSPECTION,
@@ -84,8 +84,12 @@ def _build_page(day: date, today: date, can_edit: bool, can_delete: bool, refres
     # never shows a check that is past its time.
     purge_stale_checks(today)
     with get_db() as db:
-        photo_checks = [_check_data(db, c, today) for c in get_checks(db, day, KIND_PHOTO)]
-        inspections = [_check_data(db, c, today) for c in get_checks(db, day, KIND_INSPECTION)]
+        all_checks = get_checks(db, day)
+        done_by_task = get_completions_on(db, [c.task_id for c in all_checks], day)
+        photo_checks = [_check_data(c, done_by_task.get(c.task_id), today)
+                        for c in all_checks if c.kind == KIND_PHOTO]
+        inspections = [_check_data(c, done_by_task.get(c.task_id), today)
+                       for c in all_checks if c.kind == KIND_INSPECTION]
         earlier_pending = pending_review_days(db, today) if day == today else []
         day_off = is_day_off(db, day)
         avg, count = average_rating(db, today - timedelta(days=29))
@@ -142,9 +146,8 @@ def _build_page(day: date, today: date, can_edit: bool, can_delete: bool, refres
         _render_check_card(check, can_edit, can_delete, refresh)
 
 
-def _check_data(db, check: TaskCheck, today: date) -> dict:
+def _check_data(check: TaskCheck, done, today: date) -> dict:
     """Everything a card shows, as plain data (the DB session closes after this)."""
-    done = get_completion_on(db, check.task_id, check.day)
     return {
         "id": check.id,
         "kind": check.kind,

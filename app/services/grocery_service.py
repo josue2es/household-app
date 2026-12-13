@@ -10,7 +10,7 @@ Key responsibilities:
 import re
 from datetime import datetime
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.models import GroceryItem, ActiveShoppingItem
 
@@ -31,6 +31,7 @@ def get_active_list(db: Session) -> list[ActiveShoppingItem]:
     """Items currently on the shopping list (not yet bought)."""
     return (
         db.query(ActiveShoppingItem)
+        .options(joinedload(ActiveShoppingItem.item), joinedload(ActiveShoppingItem.added_by))
         .filter(ActiveShoppingItem.is_purchased.is_(False))
         .order_by(ActiveShoppingItem.added_at.desc())
         .all()

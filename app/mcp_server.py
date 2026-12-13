@@ -22,7 +22,7 @@ from datetime import date, timezone
 from mcp.server.mcpserver import MCPServer
 
 from app.database import get_db
-from app.models import User, Task
+from app.models import User, Task, TaskCheck
 from app.services.task_service import (
     LOCAL_TZ,
     get_pending_tasks_today,
@@ -31,7 +31,7 @@ from app.services.task_service import (
     remove_task as svc_remove_task,
     create_task as svc_create_task,
 )
-from app.services.check_service import local_today, task_needs_photo
+from app.services.check_service import KIND_PHOTO, local_today, task_needs_photo
 from app.services.grocery_service import (
     get_active_list,
     add_to_active_list,
@@ -156,6 +156,13 @@ def list_pending_tasks() -> list[dict]:
     today = local_today()
     with get_db() as db:
         tasks = get_pending_tasks_today(db)
+        photo_needed = {
+            tid for (tid,) in db.query(TaskCheck.task_id).filter(
+                TaskCheck.day == today,
+                TaskCheck.kind == KIND_PHOTO,
+                TaskCheck.photo_path.is_(None),
+            )
+        }
         return [
             {
                 "id": t.id,
@@ -163,7 +170,7 @@ def list_pending_tasks() -> list[dict]:
                 "description": t.description or "",
                 "frequency": _format_freq(t.frequency_type, t.frequency_config or {}),
                 "frequency_type": t.frequency_type,
-                "requires_photo": task_needs_photo(db, t.id, today),
+                "requires_photo": t.id in photo_needed,
             }
             for t in tasks
         ]
