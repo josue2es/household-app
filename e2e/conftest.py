@@ -89,6 +89,24 @@ def fresh_data(base_url):
     seed()
 
 
+@pytest.fixture
+def set_news_seen():
+    """
+    `set_news_seen("Rosa")` makes Rosa someone who hasn't seen the guide yet;
+    `set_news_seen("Rosa", behind=1)` someone who has, but not the newest entry
+    of the news (see app/onboarding.py). The demo users have seen everything.
+    """
+    def _set(name: str, behind: int | None = None):
+        code = ("import sys; from app import changelog; from app.database import get_db\n"
+                "from app.models import User\n"
+                "behind = sys.argv[2]\n"
+                "value = None if behind == 'None' else changelog.latest_id() - int(behind)\n"
+                "with get_db() as db:\n"
+                "    db.query(User).filter(User.name == sys.argv[1]).update({'news_seen': value})")
+        subprocess.run([sys.executable, "-c", code, name, str(behind)], env=ENV, check=True, cwd=ROOT)
+    return _set
+
+
 @pytest.fixture(scope="session")
 def browser():
     with sync_playwright() as playwright:

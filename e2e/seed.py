@@ -2,7 +2,8 @@
 Demo data for the browser tests. It empties the database (in DATA_DIR) and
 fills it with the same data every time:
 
-  - Ana (admin), Marta (manager), Rosa (housekeeper); password "secret123"
+  - Ana (admin), Marta (manager), Rosa (housekeeper); password "secret123";
+    they've seen the guide and the news, so no dialog opens over the pages
   - daily and flexible tasks; "Lavar platos" already done today by Rosa
   - today's checks, drawn already (so tests don't depend on the random draw):
     photo tasks "Sacar la basura", "Regar plantas"; inspections
@@ -19,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import bcrypt  # noqa: E402
 
-from app import database  # noqa: E402
+from app import changelog, database  # noqa: E402
 from app.database import Base, get_db, init_db  # noqa: E402
 from app.models import (  # noqa: E402
     ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_MANAGER, CheckDraw, GroceryItem, Task, TaskCheck, User,
@@ -69,7 +70,7 @@ def seed():
         users = {}
         for name, role, color in USERS:
             users[name] = User(name=name, role=role, avatar_color=color, is_active=True,
-                               password_hash=password_hash)
+                               password_hash=password_hash, news_seen=changelog.latest_id())
             db.add(users[name])
         tasks = {}
         for name, description, frequency_type, config in TASKS:

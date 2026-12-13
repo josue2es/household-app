@@ -76,3 +76,16 @@ def _managed_user(db: Session, user_id: int) -> User:
     if user is None or user.role not in MANAGED_ROLES:
         raise ValueError("Este usuario no se puede modificar desde aquí")
     return user
+
+
+# ---------- The guide and the news (app/onboarding.py) ----------
+
+def mark_news_seen(db: Session, user_id: int, entry_id: int) -> None:
+    """
+    Remember that this person has seen the guide and the news up to `entry_id`
+    (an id of app/changelog.py). It never goes back, so a phone that still
+    shows an older page can't make the news show up again.
+    """
+    user = db.get(User, user_id)
+    if user is not None and (user.news_seen is None or user.news_seen < entry_id):
+        user.news_seen = entry_id

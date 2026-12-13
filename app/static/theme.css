@@ -136,6 +136,22 @@ body {
   background: var(--hogar-surface);
 }
 
+/* ---------- The guide and the news (app/onboarding.py) ---------- */
+
+.hogar-guide__icon,
+.hogar-news__icon {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--q-primary) 12%, transparent);
+  color: var(--q-primary);
+}
+
+.hogar-guide__icon { width: 88px; height: 88px; }
+.hogar-news__icon { width: 40px; height: 40px; }
+
 /* ---------- Lists inside a card: rows with a divider between them ---------- */
 
 .hogar-row {
@@ -359,6 +375,9 @@ body.body--dark .hogar-nav__item--active { color: var(--hogar-primary-text); }
 body.body--dark .hogar-nav__item--active .hogar-nav__icon {
   background: color-mix(in srgb, var(--hogar-primary-text) 18%, transparent);
 }
+
+body.body--dark .hogar-guide__icon,
+body.body--dark .hogar-news__icon { color: var(--hogar-primary-text); }
 
 body.body--dark .pill-neutral { background: #2a2e3d; color: #c9ccd8; }
 body.body--dark .pill-info    { background: #312e81; color: #c7d2fe; }

@@ -49,6 +49,10 @@ class User(Base):
     # Deactivated users can't log in, but their history is kept.
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+    # The id of the newest entry of app/changelog.py this person has seen.
+    # None = they haven't seen the guide yet, so it opens on their next page
+    # (see app/onboarding.py).
+    news_seen = Column(Integer, nullable=True)
 
     # Relationships — let us do `user.task_logs` to get all their completions
     task_logs = relationship("TaskLog", back_populates="user")

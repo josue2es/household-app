@@ -106,6 +106,10 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = "", bac
         nav_live = LiveView(lambda: _nav_badges(role), nav.refresh)
     app.storage.client["refresh_nav"] = nav_live.refresh
 
+    # The guide the first time, then the news when there are new entries
+    from app import onboarding  # here, not at the top: onboarding uses this module
+    onboarding.show_on_arrival(user)
+
 
 def refresh_nav():
     """Update the counters on the bottom nav, e.g. after a review is saved."""
@@ -131,6 +135,8 @@ def _account_menu(user: dict, dark: ui.dark_mode):
             if user.get("id"):
                 _notifications_item(user["id"])
                 _theme_item(dark)
+                ui.separator()
+                _help_items(user)
                 ui.separator()
             if user.get("role") in (ROLE_ADMIN, ROLE_MANAGER):
                 _menu_link("insights", "Estadísticas", "/stats")
@@ -272,6 +278,19 @@ def _theme_item(dark: ui.dark_mode):
 
     item.on("click", cycle)
     show()
+
+
+def _help_items(user: dict):
+    """'Cómo usar la app' and 'Novedades' (app/onboarding.py)."""
+    from app import onboarding
+
+    with ui.menu_item(on_click=lambda: onboarding.open_guide(user)).classes("gap-3"):
+        ui.icon("help_outline", size="20px").classes("text-muted")
+        ui.label("Cómo usar la app")
+    # Read again on tap: what they've seen may have changed since the page opened
+    with ui.menu_item(on_click=lambda: onboarding.open_news(auth.current_user() or user)).classes("gap-3"):
+        ui.icon("campaign", size="20px").classes("text-muted")
+        ui.label("Novedades")
 
 
 def _menu_link(icon: str, label: str, target: str):
