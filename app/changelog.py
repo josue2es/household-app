@@ -1,0 +1,80 @@
+"""
+What's new in the app ("Novedades"), newest first.
+
+When you add something people will notice, add an entry AT THE TOP of
+CHANGELOG, in the same commit, with the next id. The next time each person
+opens the app, a "Novedades" dialog shows them the entries they haven't seen
+(only those for their role). They can read them all again from the avatar
+menu → Novedades. (The dialog itself is in app/onboarding.py.)
+
+Write for the person using the app, in Spanish: what changed and where to
+find it, in one or two short sentences. Leave out fixes nobody would notice.
+tests/test_guide_and_news.py checks that ids go up and dates are valid.
+"""
+from dataclasses import dataclass
+from datetime import date
+
+from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLES
+
+EVERYONE = tuple(ROLES)
+ADMINS_AND_MANAGERS = (ROLE_ADMIN, ROLE_MANAGER)
+
+
+@dataclass(frozen=True)
+class Entry:
+    id: int            # unique, one more than the entry below it
+    day: date          # when it was released
+    title: str
+    text: str
+    icon: str = "auto_awesome"  # a Material icon name (fonts.google.com/icons)
+    roles: tuple[str, ...] = EVERYONE  # who sees it
+
+
+CHANGELOG: list[Entry] = [
+    Entry(8, date(2026, 12, 13), "Guía de la app y novedades",
+          "¿Dudas sobre cómo se usa algo? Toca tu inicial (arriba a la derecha) → "
+          "«Cómo usar la app». Y en «Novedades» verás lo que vaya cambiando.",
+          icon="school"),
+    Entry(7, date(2026, 12, 13), "Modo oscuro",
+          "La app sigue el modo claro u oscuro de tu teléfono. Para fijarlo, "
+          "toca tu inicial → Tema.",
+          icon="dark_mode"),
+    Entry(6, date(2026, 12, 8), "Notificaciones",
+          "La app puede avisarte aunque esté cerrada: fotos nuevas, evaluaciones y el "
+          "recordatorio de la mañana. Actívalas en tu menú → «Activar notificaciones».",
+          icon="notifications_active"),
+    Entry(5, date(2026, 12, 8), "Compras más fáciles",
+          "Agrega una nota a un producto (⋮), toca uno de «Lo de siempre», dicta con el 🎤 "
+          "o comparte la lista por WhatsApp con «Compartir».",
+          icon="shopping_cart"),
+    Entry(4, date(2026, 12, 8), "Estadísticas",
+          "Tu menú → Estadísticas: las tareas hechas a tiempo, la calificación promedio "
+          "y lo que más se queda sin hacer.",
+          icon="insights", roles=ADMINS_AND_MANAGERS),
+    Entry(3, date(2026, 12, 8), "Vista de la semana",
+          "En Tareas, toca «Semana» para ver lo que viene en los próximos 7 días.",
+          icon="date_range"),
+    Entry(2, date(2026, 12, 8), "Días libres",
+          "Tu menú → Días libres: marca los días que la ama de llaves no trabaja. "
+          "Esos días no hay fotos ni recordatorio.",
+          icon="beach_access", roles=ADMINS_AND_MANAGERS),
+    Entry(1, date(2026, 12, 8), "Tareas para una persona",
+          "Una tarea puede ser solo de una persona: aparece en su lista con la etiqueta "
+          "«Para ti».",
+          icon="person_pin"),
+]
+
+
+def latest_id() -> int:
+    """The id of the newest entry (0 if there are none)."""
+    return max((entry.id for entry in CHANGELOG), default=0)
+
+
+def entries_for(role: str) -> list[Entry]:
+    """The entries this role sees, newest first."""
+    return [entry for entry in CHANGELOG if role in entry.roles]
+
+
+def unseen(role: str, seen: int | None) -> list[Entry]:
+    """The entries for this role newer than `seen` (the id of the last one they saw)."""
+    return [entry for entry in entries_for(role) if entry.id > (seen or 0)]

@@ -110,6 +110,7 @@ def _user_dict(user: User) -> dict:
         "name": user.name,
         "avatar_color": user.avatar_color,
         "role": user.role,
+        "news_seen": user.news_seen,  # the guide and the news (app/onboarding.py)
     }
 
 

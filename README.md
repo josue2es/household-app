@@ -172,6 +172,24 @@ Open pages follow what others do, within a few seconds and without reloading: an
 
 The app follows the phone's light/dark setting. To pin it, tap your avatar → **Tema: automático / claro / oscuro** (each tap moves to the next). The choice is remembered on that phone, also after logging out. Colors live in `app/theme.py` (Quasar colors) and `app/static/theme.css` (the `body.body--dark` block).
 
+### Guía y novedades
+
+**Cómo usar la app** is a short guide of slides, different for each role (the housekeeper's explains tasks, photos and ratings; the manager's, reviews and inspections; the admin's, tasks and accounts). It opens by itself the first time a person opens the app, and again from the avatar menu → **Cómo usar la app**. Swipe or tap **Siguiente**; **Saltar** closes it.
+
+**Novedades** lists what changed in the app, newest first. When there's something a person hasn't seen (for their role), it opens by itself on their next page, with the new entries marked *Nuevo*; it's always in the avatar menu → **Novedades**.
+
+What each person has seen is kept in the database (`users.news_seen`), so it follows them to any phone and survives logging out. People who see the guide for the first time don't get the older news on top of it.
+
+**Adding news** — when you add something people will notice, add an entry at the top of `CHANGELOG` in `app/changelog.py`, in the same commit:
+
+```python
+Entry(9, date(2027, 1, 15), "Recetas",
+      "Nueva pestaña Recetas: guarda las comidas de la semana.",
+      icon="restaurant", roles=EVERYONE),
+```
+
+The id is one more than the entry below it; `roles` can be `EVERYONE`, `ADMINS_AND_MANAGERS` or a tuple of roles; the icon is any [Material icon](https://fonts.google.com/icons) name. `tests/test_guide_and_news.py` fails if the ids or dates are out of order. The slides of the guide are in `SLIDES` in `app/onboarding.py`: update them too when the way the app is used changes.
+
 ---
 
 ## Tech stack
@@ -651,7 +669,7 @@ SQLite file: `data/household.db`
 
 | Table | Purpose |
 |---|---|
-| `users` | App users with bcrypt-hashed passwords, avatar colors, role and active flag |
+| `users` | App users with bcrypt-hashed passwords, avatar colors, role, active flag, and how much of the [news](#guía-y-novedades) they've seen |
 | `tasks` | Task definitions (name, frequency type, frequency config as JSON) |
 | `task_logs` | Immutable completion records (task, user, timestamp) |
 | `task_checks` | The [daily photo checks](#daily-photo-checks): day, kind (`photo` / `inspection`), task, photo, and the manager's rating and comment |
