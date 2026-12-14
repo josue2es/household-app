@@ -605,7 +605,7 @@ def create_user() -> None:
         return
 
     with get_db() as db:
-        if db.query(User).filter(User.name == name).first():
+        if db.query(User).filter(func.lower(User.name) == name.lower()).first():
             print(f"User '{name}' already exists.")
             return
 
@@ -658,7 +658,10 @@ def edit_user() -> None:
         return
 
     with get_db() as db:
-        if new_name != user["name"] and db.query(User).filter(User.name == new_name).first():
+        if (
+            new_name.lower() != user["name"].lower()
+            and db.query(User).filter(func.lower(User.name) == new_name.lower(), User.id != user["id"]).first()
+        ):
             print(f"\nName '{new_name}' already taken.")
             return
         u = db.get(User, user["id"])

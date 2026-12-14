@@ -82,6 +82,30 @@ def test_user_crud_cli(monkeypatch, capsys):
         assert db.query(User).count() == 0
 
 
+def test_user_uniqueness_case_insensitive_cli(monkeypatch, capsys, users):
+    # Creating a case-variant of an existing user is rejected
+    feed_inputs(monkeypatch, ["rosa"])
+    admin.create_user()
+    assert "already exists" in capsys.readouterr().out
+    with get_db() as db:
+        assert db.query(User).count() == 3
+
+    # Users sorted by name: 1=Ana, 2=Marta, 3=Rosa
+    # Renaming Ana to "rosa" collides with Rosa
+    feed_inputs(monkeypatch, ["1", "rosa", "", ""])
+    admin.edit_user()
+    assert "already taken" in capsys.readouterr().out
+    with get_db() as db:
+        assert db.get(User, users["admin"]).name == "Ana"
+
+    # Re-capitalizing the same user (Rosa -> ROSA) is allowed
+    feed_inputs(monkeypatch, ["3", "ROSA", "", ""])
+    admin.edit_user()
+    assert "User updated" in capsys.readouterr().out
+    with get_db() as db:
+        assert db.get(User, users["housekeeper"]).name == "ROSA"
+
+
 def test_grocery_crud_cli(monkeypatch, capsys, users):
     # Add grocery: name, category #1 (sorted VALID_CATEGORIES[0] = Carnes y Lácteos), count=5
     feed_inputs(monkeypatch, ["Leche", "1", "5"])
