@@ -14,7 +14,6 @@ PENDING_KEEP_DAYS after their day (see check_service.purge_stale_checks).
 from datetime import date, timedelta
 from nicegui import ui, run
 
-from app import auth
 from app.database import get_db
 from app.live import LiveView
 from app.services.push_service import notify_new_rating
@@ -23,10 +22,10 @@ from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_LABELS, ROLE_HOUSEKEEPER, 
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, star_rating,
     format_day, local_time, show_error, show_success, section_title, pill, empty_state,
-    refresh_nav, tour_target,
+    refresh_nav, tour_target, confirm_dialog, require_role,
 )
 from app.services.photo_service import delete_photo
-from app.services.task_service import get_completion_on, tasks_fingerprint
+from app.services.task_service import get_completions_on, tasks_fingerprint
 from app.services.check_service import (
     KIND_PHOTO,
     KIND_INSPECTION,
@@ -55,7 +54,7 @@ def render(user: dict, day: str | None = None):
     can_edit = user["role"] == ROLE_MANAGER
     can_delete = user["role"] == ROLE_ADMIN
 
-    with mobile_layout("Revisión", active_tab="review"):
+    with mobile_layout("Revisión", active_tab="review", user=user):
         # Defined inside render(), not at module level: a module-level
         # refreshable would refresh the page of everyone who has it open.
         @ui.refreshable
@@ -84,8 +83,12 @@ def _build_page(day: date, today: date, can_edit: bool, can_delete: bool, refres
     # never shows a check that is past its time.
     purge_stale_checks(today)
     with get_db() as db:
-        photo_checks = [_check_data(db, c, today) for c in get_checks(db, day, KIND_PHOTO)]
-        inspections = [_check_data(db, c, today) for c in get_checks(db, day, KIND_INSPECTION)]
+        all_checks = get_checks(db, day)
+        done_by_task = get_completions_on(db, [c.task_id for c in all_checks], day)
+        photo_checks = [_check_data(c, done_by_task.get(c.task_id), today)
+                        for c in all_checks if c.kind == KIND_PHOTO]
+        inspections = [_check_data(c, done_by_task.get(c.task_id), today)
+                       for c in all_checks if c.kind == KIND_INSPECTION]
         earlier_pending = pending_review_days(db, today) if day == today else []
         day_off = is_day_off(db, day)
         avg, count = average_rating(db, today - timedelta(days=29))
@@ -142,9 +145,8 @@ def _build_page(day: date, today: date, can_edit: bool, can_delete: bool, refres
         _render_check_card(check, can_edit, can_delete, refresh)
 
 
-def _check_data(db, check: TaskCheck, today: date) -> dict:
+def _check_data(check: TaskCheck, done, today: date) -> dict:
     """Everything a card shows, as plain data (the DB session closes after this)."""
-    done = get_completion_on(db, check.task_id, check.day)
     return {
         "id": check.id,
         "kind": check.kind,
@@ -227,10 +229,10 @@ def _render_check_card(check: dict, can_edit: bool, can_delete: bool, refresh):
 
         if check["kind"] == KIND_INSPECTION and can_edit:
             async def on_photo(image_bytes, check_id=check["id"]):
-                manager_id = _manager_id()
-                if manager_id is None:
+                manager = require_role(ROLE_MANAGER)
+                if manager is None:
                     return
-                await run.io_bound(submit_photo, check_id, manager_id, image_bytes)
+                await run.io_bound(submit_photo, check_id, manager["id"], image_bytes)
                 show_success("Foto guardada")
                 refresh()
 
@@ -247,35 +249,26 @@ def _render_check_card(check: dict, can_edit: bool, can_delete: bool, refresh):
 def _confirm_delete(check: dict, refresh):
     """Ask before deleting an unrated check: its photo is deleted too, for good."""
     what = "inspección" if check["kind"] == KIND_INSPECTION else "revisión"
-    with ui.dialog() as dialog, ui.card().classes("w-80 p-5 gap-3"):
-        ui.label(f"¿Eliminar esta {what}?").classes("text-base font-semibold")
-        details = f"«{check['name']}» deja de estar pendiente"
-        details += " y se borra su foto." if check["photo_url"] else "."
-        if check["done_by"]:
-            details += " La tarea sigue marcada como hecha."
-        ui.label(details + " No se puede deshacer.").classes("text-sm text-muted")
-        with ui.row().classes("w-full gap-2 mt-1"):
-            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props(
-                "outline color=subtle"
-            )
+    details = f"«{check['name']}» deja de estar pendiente"
+    details += " y se borra su foto." if check["photo_url"] else "."
+    if check["done_by"]:
+        details += " La tarea sigue marcada como hecha."
 
-            def confirm():
-                dialog.close()
-                if not _is_admin():
-                    return
-                try:
-                    with get_db() as db:
-                        photo_path = delete_check(db, check["id"])
-                except ValueError as e:
-                    show_error(str(e))
-                    refresh()
-                    return
-                delete_photo(photo_path)
-                ui.notify(f"{what.capitalize()} eliminada", type="info", position="top")
-                refresh()
+    def confirm():
+        if require_role(ROLE_ADMIN) is None:
+            return
+        try:
+            with get_db() as db:
+                photo_path = delete_check(db, check["id"])
+        except ValueError as e:
+            show_error(str(e))
+            refresh()
+            return
+        delete_photo(photo_path)
+        ui.notify(f"{what.capitalize()} eliminada", type="info", position="top")
+        refresh()
 
-            ui.button("Eliminar", on_click=confirm).classes("flex-1").props("color=negative")
-    dialog.open()
+    confirm_dialog(f"¿Eliminar esta {what}?", details + " No se puede deshacer.", "Eliminar", confirm)
 
 
 def _photo_placeholder(text: str):
@@ -322,12 +315,12 @@ def _review_form(check: dict, refresh):
     )
 
     def save():
-        manager_id = _manager_id()
-        if manager_id is None:
+        manager = require_role(ROLE_MANAGER)
+        if manager is None:
             return
         try:
             with get_db() as db:
-                review_check(db, check["id"], manager_id, rating.value, comment.value)
+                review_check(db, check["id"], manager["id"], rating.value, comment.value)
         except ValueError as e:
             show_error(str(e))
             return
@@ -338,21 +331,3 @@ def _review_form(check: dict, refresh):
     ui.button("Guardar evaluación", icon="save", on_click=save).classes("w-full").props(
         "color=primary"
     )
-
-
-def _is_admin() -> bool:
-    """Whether the acting user is (still) an admin; sends anyone else to the login page."""
-    user = auth.current_user()
-    if user is None or user["role"] != ROLE_ADMIN:
-        ui.navigate.to("/login")
-        return False
-    return True
-
-
-def _manager_id() -> int | None:
-    """The acting manager's id; sends anyone else to the login page."""
-    user = auth.current_user()
-    if user is None or user["role"] != ROLE_MANAGER:
-        ui.navigate.to("/login")
-        return None
-    return user["id"]

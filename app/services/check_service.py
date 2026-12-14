@@ -28,7 +28,7 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
 from app.models import ROLE_HOUSEKEEPER, Task, TaskCheck, CheckDraw, User
@@ -40,6 +40,7 @@ from app.services.task_service import (
     is_task_due_today,
     complete_task,
     get_completion_on,
+    get_completions_on,
 )
 
 KIND_PHOTO = "photo"
@@ -106,7 +107,8 @@ def _draw(db: Session, day: date) -> list[TaskCheck]:
 
     # A task someone already completed today can't get a "before it's done"
     # photo anymore, but it can still be inspected.
-    not_done = [t for t in candidates if get_completion_on(db, t.id, day) is None]
+    done_ids = get_completions_on(db, [t.id for t in candidates], day, load_user=False)
+    not_done = [t for t in candidates if t.id not in done_ids]
     photo_tasks = not_done[:PHOTO_CHECKS_PER_DAY]
     inspection_tasks = [t for t in candidates if t not in photo_tasks][:INSPECTIONS_PER_DAY]
 
@@ -120,13 +122,19 @@ def _draw(db: Session, day: date) -> list[TaskCheck]:
 
 # --- Reading checks ---
 
-def get_checks(db: Session, day: date, kind: str) -> list[TaskCheck]:
-    return (
+def get_checks(db: Session, day: date, kind: str | None = None) -> list[TaskCheck]:
+    q = (
         db.query(TaskCheck)
-        .filter(TaskCheck.day == day, TaskCheck.kind == kind)
-        .order_by(TaskCheck.slot)
-        .all()
+        .options(
+            joinedload(TaskCheck.task),
+            joinedload(TaskCheck.photo_by),
+            joinedload(TaskCheck.reviewed_by),
+        )
+        .filter(TaskCheck.day == day)
     )
+    if kind is not None:
+        q = q.filter(TaskCheck.kind == kind)
+    return q.order_by(TaskCheck.slot).all()
 
 
 def task_needs_photo(db: Session, task_id: int, day: date) -> bool:
@@ -358,6 +366,7 @@ def get_feedback(db: Session, since: date) -> list[TaskCheck]:
     """Rated checks (both kinds) since a day, most recently rated first."""
     return (
         db.query(TaskCheck)
+        .options(joinedload(TaskCheck.task), joinedload(TaskCheck.reviewed_by))
         .filter(TaskCheck.day >= since, TaskCheck.rating.isnot(None))
         .order_by(TaskCheck.reviewed_at.desc())
         .all()

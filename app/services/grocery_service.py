@@ -10,7 +10,7 @@ Key responsibilities:
 import re
 from datetime import datetime
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.models import GroceryItem, ActiveShoppingItem
 
@@ -31,6 +31,7 @@ def get_active_list(db: Session) -> list[ActiveShoppingItem]:
     """Items currently on the shopping list (not yet bought)."""
     return (
         db.query(ActiveShoppingItem)
+        .options(joinedload(ActiveShoppingItem.item), joinedload(ActiveShoppingItem.added_by))
         .filter(ActiveShoppingItem.is_purchased.is_(False))
         .order_by(ActiveShoppingItem.added_at.desc())
         .all()
@@ -217,6 +218,12 @@ def usual_items_not_on_list(db: Session, limit: int = 8) -> list[GroceryItem]:
     )
 
 
+def category_sort_key(category: str, category_order: list[str] = CATEGORIES) -> tuple[int, str]:
+    """Sort categories in store order, putting unknown categories last."""
+    pos = category_order.index(category) if category in category_order else len(category_order)
+    return pos, category
+
+
 def share_text(db: Session, category_order: list[str]) -> str:
     """The list as a message to send (WhatsApp, ...), one line per category."""
     by_category: dict[str, list[str]] = {}
@@ -224,12 +231,9 @@ def share_text(db: Session, category_order: list[str]) -> str:
         name = f"{entry.item.name} ({entry.note})" if entry.note else entry.item.name
         by_category.setdefault(entry.item.category, []).append(name)
 
-    def order(category):
-        return (category_order.index(category) if category in category_order else len(category_order), category)
-
     lines = ["🛒 Lista de compras"]
     lines += [f"• {category}: {', '.join(sorted(names, key=str.lower))}"
-              for category, names in sorted(by_category.items(), key=lambda pair: order(pair[0]))]
+              for category, names in sorted(by_category.items(), key=lambda pair: category_sort_key(pair[0], category_order))]
     return "\n".join(lines)
 
 

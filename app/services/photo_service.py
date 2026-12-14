@@ -13,8 +13,6 @@ import secrets
 from datetime import date
 from pathlib import Path
 
-from PIL import Image, ImageOps
-
 from app.database import PHOTOS_DIR
 
 log = logging.getLogger("household.photos")
@@ -39,6 +37,8 @@ def save_photo(image_bytes: bytes, day: date, check_id: int) -> str:
     Blocking (decoding a 12 MP photo takes a moment): call it through
     `run.io_bound` from the UI so other users aren't frozen meanwhile.
     """
+    from PIL import Image, ImageOps
+
     try:
         with Image.open(io.BytesIO(image_bytes)) as original:
             # Phones store photos sideways plus an "orientation" tag;

@@ -126,14 +126,16 @@ def list_users() -> list[tuple[int, str, str]]:
 def client_address(request) -> str:
     """
     The visitor's IP address. Behind a reverse proxy on this machine (Caddy,
-    see the README) every request comes from 127.0.0.1, and the proxy says
-    who the visitor really is in the X-Forwarded-For header.
+    see the README) every request comes from 127.0.0.1, and the proxy appends
+    the peer address to the right of X-Forwarded-For. Taking the rightmost
+    entry ensures a client cannot spoof the header to bypass the lockout.
     """
     host = request.client.host if request.client else "unknown"
     if host in ("127.0.0.1", "::1"):
         forwarded = request.headers.get("x-forwarded-for", "")
-        if forwarded.strip():
-            return forwarded.split(",")[0].strip()
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     return host
 
 

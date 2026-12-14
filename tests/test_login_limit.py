@@ -65,7 +65,12 @@ def request(host, forwarded=None):
 
 def test_address_of_the_visitor():
     assert auth.client_address(request(PHONE)) == PHONE
-    # Behind Caddy on the same machine: the proxy says who it is
-    assert auth.client_address(request("127.0.0.1", "198.51.100.2, 10.0.0.1")) == "198.51.100.2"
-    # A visitor can't pretend to be someone else by sending the header
+    # Behind Caddy on the same machine: single forwarded IP and IPv6 loopback
+    assert auth.client_address(request("127.0.0.1", "198.51.100.2")) == "198.51.100.2"
+    assert auth.client_address(request("::1", "198.51.100.2")) == "198.51.100.2"
+    # A visitor can't spoof the leftmost X-Forwarded-For entry to bypass the lockout:
+    # the local proxy appends the real peer IP on the right.
+    assert auth.client_address(request("127.0.0.1", "203.0.113.99, 198.51.100.2")) == "198.51.100.2"
+    assert auth.client_address(request("127.0.0.1", "  ,  ")) == "127.0.0.1"
+    # Direct connection: a visitor can't pretend to be someone else by sending the header
     assert auth.client_address(request(PHONE, "198.51.100.2")) == PHONE

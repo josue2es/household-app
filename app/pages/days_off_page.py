@@ -6,18 +6,18 @@ from datetime import date
 
 from nicegui import ui
 
-from app import auth
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_MANAGER
 from app.services.check_service import local_today
 from app.services.day_off_service import all_days_off, set_days_off
-from app.ui_helpers import format_day, mobile_layout, tour_target
+from app.ui_helpers import format_day, mobile_layout, require_role, tour_target
 
 
 def render(user: dict):
-    with mobile_layout("Días libres", active_tab="tasks", back="/tasks"):
+    with mobile_layout("Días libres", active_tab="tasks", back="/tasks", user=user):
         with get_db() as db:
-            days = [d.isoformat() for d in all_days_off(db)]
+            all_days = all_days_off(db)
+        days = [d.isoformat() for d in all_days]
 
         ui.label(
             "Toca los días que la ama de llaves no trabaja. Esos días no se sortean "
@@ -26,13 +26,12 @@ def render(user: dict):
         ).classes("text-sm text-muted px-1")
 
         @ui.refreshable
-        def upcoming():
-            _render_upcoming()
+        def upcoming(initial: list[date] | None = None):
+            _render_upcoming(initial)
 
         def save(e):
-            current = auth.current_user()
-            if current is None or current["role"] not in (ROLE_ADMIN, ROLE_MANAGER):
-                ui.navigate.to("/login")
+            current = require_role(ROLE_ADMIN, ROLE_MANAGER)
+            if current is None:
                 return
             chosen = {date.fromisoformat(d) for d in (e.value or [])}
             with get_db() as db:
@@ -41,7 +40,7 @@ def render(user: dict):
                 ui.notify("Día libre agregado", type="positive", position="top")
             elif removed:
                 ui.notify("Día libre quitado", type="info", position="top")
-            upcoming.refresh()
+            upcoming.refresh(sorted(chosen))
 
         with tour_target(ui.card().classes("w-full p-2 items-center"), "days-off-calendar"):
             today = local_today()
@@ -50,13 +49,15 @@ def render(user: dict):
                 f"default-year-month={today:%Y/%m}"
             ).classes("w-full")
 
-        upcoming()
+        upcoming(all_days)
 
 
-def _render_upcoming():
+def _render_upcoming(all_days: list[date] | None = None):
     today = local_today()
-    with get_db() as db:
-        days = [d for d in all_days_off(db) if d >= today]
+    if all_days is None:
+        with get_db() as db:
+            all_days = all_days_off(db)
+    days = [d for d in all_days if d >= today]
     if not days:
         ui.label("No hay días libres próximos.").classes("text-sm text-muted px-1")
         return

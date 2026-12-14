@@ -15,10 +15,12 @@ from app.database import get_db
 from app.live import LiveView
 from app.models import ROLE_ADMIN
 from app.ui_helpers import (
-    mobile_layout, show_success, show_error, empty_state, undo_snackbar, tour_target,
+    MAX_PHOTO_BYTES, mobile_layout, show_success, show_error, empty_state,
+    undo_snackbar, tour_target, check_circle_button, camera_trigger_js, require_role,
 )
 from app.services.grocery_service import (
     CATEGORIES,
+    category_sort_key,
     get_active_list,
     search_suggestions,
     add_to_active_list,
@@ -28,7 +30,6 @@ from app.services.grocery_service import (
     list_fingerprint,
     set_note,
     share_text,
-    usual_items_not_on_list,
     NOTE_MAX_LENGTH,
     set_item_category,
     split_spoken_list,
@@ -43,9 +44,6 @@ from app.services.vision_service import (
 
 log = logging.getLogger("household.photo")
 
-# Largest photo the browser will upload (phone photos are usually 2-8 MB).
-MAX_PHOTO_BYTES = 15_000_000
-
 # An icon for each category (Material Icons names); others get "category".
 CATEGORY_ICONS = {
     "Despensa": "inventory_2",
@@ -59,13 +57,13 @@ CATEGORY_ICONS = {
 }
 
 
-def render():
-    user = auth.current_user() or {}
-    with mobile_layout("Lista de compras", active_tab="groceries"):
+def render(user: dict | None = None):
+    user = user if user is not None else (auth.current_user() or {})
+    with mobile_layout("Lista de compras", active_tab="groceries", user=user):
         # What the add field needs to know, kept up to date as items are added:
         #   categories: catalog item name (lowercase) → its category
         #   on_list:    names (lowercase) already on the shopping list
-        catalog = {"categories": {}, "on_list": set()}
+        catalog = {"categories": {}, "on_list": set(), "fingerprint": ()}
 
         # Defined inside render(), not at module level: a module-level
         # refreshable would refresh the page of everyone who has it open.
@@ -84,7 +82,7 @@ def render():
         _load_catalog(catalog, name_input)
         shopping_list()
         # Items added or bought on other phones show up on their own
-        live = LiveView(_fingerprint, redraw)
+        live = LiveView(_fingerprint, redraw, initial=catalog["fingerprint"])
 
 
 def _fingerprint() -> tuple:
@@ -93,12 +91,16 @@ def _fingerprint() -> tuple:
 
 
 def _load_catalog(catalog: dict, name_input):
-    """Read the catalog for the add field's suggestions and category lookup."""
+    """Read the catalog for the add field's suggestions, category lookup, and 'Lo de siempre'."""
     with get_db() as db:
         all_items = search_suggestions(db, query="", limit=None)
-        # Extract plain strings inside the session before it closes.
+        # Extract plain values inside the session before it closes.
         names = [item.name for item in all_items]
         catalog["categories"] = {item.name.lower(): item.category for item in all_items}
+        catalog["usual_pool"] = sorted(
+            ((item.id, item.name, item.purchase_count) for item in all_items if item.purchase_count > 0),
+            key=lambda row: (-row[2], row[1]),
+        )
     name_input.set_autocomplete(names)
 
 
@@ -123,10 +125,10 @@ def _render_smart_add(catalog: dict, on_added, is_admin: bool):
                     ui.notify(f"«{raw}» ya está en la lista", type="info", position="top")
                     name_input.set_value("")
                     return
-                user_id = auth.current_user_id()
-                if user_id is None:
-                    ui.navigate.to("/login")
+                current = require_role()
+                if current is None:
                     return
+                user_id = current["id"]
 
                 if raw.lower() in catalog["categories"]:
                     # Existing catalog item — category already stored in DB, no need to ask.
@@ -226,10 +228,10 @@ def _render_voice_button(name_input, catalog: dict, on_added):
 
 async def _add_spoken(names: list[str], catalog: dict, refresh):
     """Add what was dictated: catalog items as they are, new ones in Gemini's category (or Otros)."""
-    user_id = auth.current_user_id()
-    if user_id is None:
-        ui.navigate.to("/login")
+    current = require_role()
+    if current is None:
         return
+    user_id = current["id"]
     new = [n for n in names if n.lower() not in catalog["categories"]]
     guesses = (await _guess_categories(new)) if new else {}
     added, added_ids = [], []
@@ -247,6 +249,8 @@ async def _add_spoken(names: list[str], catalog: dict, refresh):
         return
 
     def take_back():
+        if require_role() is None:
+            return
         with get_db() as db:
             for entry_id in added_ids:
                 remove_from_active_list(db, entry_id)
@@ -365,18 +369,7 @@ def _render_photo_identify(name_input, catalog: dict, on_added) -> bool:
     photo_btn = tour_target(ui.button(icon="photo_camera").props(
         "round outline color=primary aria-label='Identificar con foto'"
     ), "grocery-photo")
-    photo_btn.on(
-        "click",
-        js_handler=f"""() => {{
-            const up = document.getElementById('c{upload.id}');
-            const input = up && up.querySelector('input[type=file]');
-            if (input) {{
-                input.setAttribute('accept', 'image/*');
-                input.setAttribute('capture', 'environment');
-                input.click();
-            }}
-        }}""",
-    )
+    photo_btn.on("click", js_handler=camera_trigger_js(upload.id))
     return True
 
 
@@ -418,6 +411,8 @@ def _show_category_dialog(item_name: str, user_id: int, name_input, on_added):
 def _change_category(item_name: str, refresh):
     """The ⋮ menu's "Cambiar categoría" (and "Cambiar" after Gemini guessed one)."""
     def move(category: str):
+        if require_role() is None:
+            return
         try:
             with get_db() as db:
                 set_item_category(db, item_name, category)
@@ -508,23 +503,16 @@ def _show_photo_confirm_dialog(
                 if not chosen_name:
                     show_error("El nombre no puede estar vacío")
                     return
-                user_id = auth.current_user_id()
-                if user_id is None:
+                current = require_role()
+                if current is None:
                     dialog.close()
-                    ui.navigate.to("/login")
                     return
                 dialog.close()
-                _do_add(chosen_name, cat_select.value, user_id, name_input, on_added)
+                _do_add(chosen_name, cat_select.value, current["id"], name_input, on_added)
 
             ui.button("Agregar", on_click=confirm).classes("flex-1").props("color=primary")
 
     dialog.open()
-
-
-def _category_order(category: str) -> tuple[int, str]:
-    """Categories in the CATEGORIES order (roughly a walk through the store), unknown ones last."""
-    position = CATEGORIES.index(category) if category in CATEGORIES else len(CATEGORIES)
-    return position, category
 
 
 def _render_active_list(catalog: dict, refresh):
@@ -533,11 +521,13 @@ def _render_active_list(catalog: dict, refresh):
         active = get_active_list(db)
         active_data = [
             (entry.id, entry.item.name, entry.item.category, entry.added_by.name, entry.added_by_user_id,
-             entry.note)
+             entry.note, entry.item_id)
             for entry in active
         ]
-        usual = [item.name for item in usual_items_not_on_list(db)]
+    on_list_ids = {row[6] for row in active_data}
+    usual = [name for item_id, name, _ in catalog.get("usual_pool", ()) if item_id not in on_list_ids][:8]
     catalog["on_list"] = {row[1].lower() for row in active_data}
+    catalog["fingerprint"] = tuple(sorted((row[0], row[5]) for row in active_data))
 
     if usual:
         _render_suggestions(usual, refresh)
@@ -553,10 +543,10 @@ def _render_active_list(catalog: dict, refresh):
                     "grocery-share")
 
     by_cat: dict[str, list] = {}
-    for entry_id, name, category, added_by, added_by_id, note in active_data:
+    for entry_id, name, category, added_by, added_by_id, note, _ in active_data:
         by_cat.setdefault(category, []).append((entry_id, name, added_by, added_by_id, note))
 
-    for category in sorted(by_cat.keys(), key=_category_order):
+    for category in sorted(by_cat.keys(), key=category_sort_key):
         with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
             with ui.row().classes("w-full items-center gap-2 px-4 pt-3 pb-1 no-wrap"):
                 ui.icon(CATEGORY_ICONS.get(category, "category"), size="18px").classes("text-primary")
@@ -577,15 +567,16 @@ def _render_suggestions(names: list[str], refresh):
 
 
 def _quick_add(name: str, refresh):
-    user_id = auth.current_user_id()
-    if user_id is None:
-        ui.navigate.to("/login")
+    current = require_role()
+    if current is None:
         return
     with get_db() as db:
-        entry_id = add_to_active_list(db, item_name=name, user_id=user_id).id
+        entry_id = add_to_active_list(db, item_name=name, user_id=current["id"]).id
     refresh()
 
     def take_back():
+        if require_role() is None:
+            return
         with get_db() as db:
             remove_from_active_list(db, entry_id)
         refresh()
@@ -610,11 +601,10 @@ def _share():
 def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: int, note: str | None, refresh):
     """One item: tap the circle or the name to mark it as bought."""
     with ui.element("div").classes("hogar-row"):
-        tour_target(ui.button(
-            icon="radio_button_unchecked",
-            on_click=lambda: _on_purchased(entry_id, name, refresh),
-        ).props("flat round color=primary size=lg padding='6px' aria-label='Marcar como comprado'"),
-            "grocery-check")
+        tour_target(
+            check_circle_button(lambda: _on_purchased(entry_id, name, refresh), label="Marcar como comprado"),
+            "grocery-check",
+        )
 
         with ui.column().classes("gap-0 flex-1 min-w-0 cursor-pointer").on(
             "click", lambda: _on_purchased(entry_id, name, refresh)
@@ -650,6 +640,9 @@ def _note_dialog(entry_id: int, name: str, note: str | None, refresh):
         )
 
         def save():
+            if require_role() is None:
+                dialog.close()
+                return
             try:
                 with get_db() as db:
                     set_note(db, entry_id, field.value or "")
@@ -667,6 +660,8 @@ def _note_dialog(entry_id: int, name: str, note: str | None, refresh):
 
 
 def _on_purchased(entry_id: int, name: str, refresh):
+    if require_role() is None:
+        return
     with get_db() as db:
         mark_as_purchased(db, entry_id)
     refresh()
@@ -674,17 +669,23 @@ def _on_purchased(entry_id: int, name: str, refresh):
 
 
 def _undo_purchase(entry_id: int, refresh):
+    if require_role() is None:
+        return
     with get_db() as db:
         undo_purchase(db, entry_id)
     refresh()
 
 
 def _on_removed(entry_id: int, name: str, added_by_id: int, note: str | None, refresh):
+    if require_role() is None:
+        return
     with get_db() as db:
         remove_from_active_list(db, entry_id)
     refresh()
 
     def put_back():
+        if require_role() is None:
+            return
         # Re-adding by name finds the catalog item, so its category is kept.
         with get_db() as db:
             entry = add_to_active_list(db, item_name=name, user_id=added_by_id)

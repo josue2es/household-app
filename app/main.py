@@ -10,9 +10,7 @@ APP_PORT in .env).
 import logging
 import os
 from datetime import datetime
-from pathlib import Path
 
-from dotenv import load_dotenv
 from fastapi.responses import FileResponse, Response
 from nicegui import ui, run, app as nicegui_app
 
@@ -80,8 +78,9 @@ def tasks():
 
 @ui.page("/tasks/new")
 def new_task(back: str | None = None):
-    if _page_user(ROLE_ADMIN, ROLE_MANAGER):
-        add_task_page.render(back=back)
+    user = _page_user(ROLE_ADMIN, ROLE_MANAGER)
+    if user:
+        add_task_page.render(back=back, user=user)
 
 
 @ui.page("/tasks/all")
@@ -93,8 +92,9 @@ def all_tasks():
 
 @ui.page("/tasks/{task_id}/edit")
 def edit_task(task_id: int):
-    if _page_user(ROLE_ADMIN, ROLE_MANAGER):
-        add_task_page.render(task_id=task_id)
+    user = _page_user(ROLE_ADMIN, ROLE_MANAGER)
+    if user:
+        add_task_page.render(task_id=task_id, user=user)
 
 
 @ui.page("/stats")
@@ -113,8 +113,9 @@ def days_off():
 
 @ui.page("/groceries")
 def groceries():
-    if _page_user():
-        groceries_page.render()
+    user = _page_user()
+    if user:
+        groceries_page.render(user)
 
 
 @ui.page("/review")
@@ -172,11 +173,7 @@ async def task_photo(check_id: int):
 
 
 # ---------- Bootstrap ----------
-
-# Load settings from the .env file at the project root, if there is one.
-# Variables already set in the environment win over .env, so Docker's
-# settings (passed in by docker-compose.yml) are never overridden.
-load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+# (.env is already loaded when app.database is imported above.)
 
 # Print the app's own log messages (e.g. one line per photo identification,
 # with its reference code) to the console, journalctl or `docker compose logs`.

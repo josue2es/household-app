@@ -4,7 +4,6 @@ and delete tasks that are no longer needed (their history is kept).
 """
 from nicegui import ui
 
-from app import auth
 from app.database import get_db
 from app.live import LiveView
 from app.models import ROLE_ADMIN, ROLE_MANAGER
@@ -17,11 +16,13 @@ from app.services.task_service import (
     remove_task,
     tasks_fingerprint,
 )
-from app.ui_helpers import empty_state, mobile_layout, pill, section_title, show_error, tour_target
+from app.ui_helpers import (
+    confirm_dialog, empty_state, mobile_layout, pill, require_role, section_title, show_error, tour_target,
+)
 
 
 def render(user: dict):
-    with mobile_layout("Todas las tareas", active_tab="tasks", back="/tasks"):
+    with mobile_layout("Todas las tareas", active_tab="tasks", back="/tasks", user=user):
         @ui.refreshable
         def content():
             _build_page(refresh)
@@ -78,14 +79,15 @@ def _task_row(task: dict, refresh):
         with ui.column().classes("gap-1 flex-1 min-w-0 cursor-pointer").on(
             "click", lambda: ui.navigate.to(edit_url)
         ):
-            with ui.column().classes("gap-0"):
-                ui.label(task["name"]).classes("font-medium leading-snug")
-                if task["description"]:
-                    ui.label(task["description"]).classes("text-xs text-muted truncate")
-            with ui.row().classes("gap-1 flex-wrap"):
-                pill(task["frequency"])
-                if task["assignee"]:
+            ui.label(task["name"]).classes("font-medium leading-snug")
+            if task["description"]:
+                ui.label(task["description"]).classes("text-xs text-muted truncate -mt-1 w-full")
+            if task["assignee"]:
+                with ui.row().classes("gap-1 flex-wrap"):
+                    pill(task["frequency"])
                     pill(task["assignee"], "info", icon="person")
+            else:
+                pill(task["frequency"])
         with ui.button(icon="more_vert").props("flat round dense color=subtle aria-label='Opciones'"):
             with ui.menu():
                 ui.menu_item("Editar", on_click=lambda: ui.navigate.to(edit_url)).props("dense")
@@ -93,32 +95,25 @@ def _task_row(task: dict, refresh):
 
 
 def _confirm_delete(task: dict, refresh):
-    with ui.dialog() as dialog, ui.card().classes("w-80 p-5 gap-3"):
-        ui.label(f"¿Eliminar «{task['name']}»?").classes("text-base font-semibold")
-        ui.label(
-            "Deja de aparecer en las listas, y sus revisiones sin evaluar se borran. "
-            "Lo que ya se hizo queda en el historial."
-        ).classes("text-sm text-muted")
-        with ui.row().classes("w-full gap-2 mt-1"):
-            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
+    def confirm():
+        if require_role(ROLE_ADMIN, ROLE_MANAGER) is None:
+            return
+        try:
+            with get_db() as db:
+                remove_task(db, task["id"])
+                photos = delete_unrated_checks_of_task(db, task["id"])
+        except ValueError as e:
+            show_error(str(e))
+            return
+        for path in photos:
+            delete_photo(path)
+        ui.notify(f"«{task['name']}» eliminada", type="info", position="top")
+        refresh()
 
-            def confirm():
-                dialog.close()
-                user = auth.current_user()
-                if user is None or user["role"] not in (ROLE_ADMIN, ROLE_MANAGER):
-                    ui.navigate.to("/login")
-                    return
-                try:
-                    with get_db() as db:
-                        remove_task(db, task["id"])
-                        photos = delete_unrated_checks_of_task(db, task["id"])
-                except ValueError as e:
-                    show_error(str(e))
-                    return
-                for path in photos:
-                    delete_photo(path)
-                ui.notify(f"«{task['name']}» eliminada", type="info", position="top")
-                refresh()
-
-            ui.button("Eliminar", on_click=confirm).classes("flex-1").props("color=negative")
-    dialog.open()
+    confirm_dialog(
+        f"¿Eliminar «{task['name']}»?",
+        "Deja de aparecer en las listas, y sus revisiones sin evaluar se borran. "
+        "Lo que ya se hizo queda en el historial.",
+        "Eliminar",
+        confirm,
+    )

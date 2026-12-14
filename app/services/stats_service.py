@@ -75,20 +75,17 @@ def _due_and_done(db: Session, start: date, end: date) -> dict[date, list[tuple[
     return result
 
 
-def weekly(db: Session, today: date, weeks: int = 8) -> list[Week]:
-    """The last `weeks` weeks (Monday to Sunday), oldest first; the current one counts up to yesterday."""
-    this_monday = today - timedelta(days=today.weekday())
-    first_monday = this_monday - timedelta(weeks=weeks - 1)
-    yesterday = today - timedelta(days=1)
-    by_day = _due_and_done(db, first_monday, yesterday) if yesterday >= first_monday else {}
-
-    ratings = {}
-    for week_start, avg, count in (
-        db.query(TaskCheck.day, func.avg(TaskCheck.rating), func.count(TaskCheck.rating))
-        .filter(TaskCheck.day >= first_monday, TaskCheck.rating.isnot(None))
-        .group_by(TaskCheck.day)
-    ):
-        monday = week_start - timedelta(days=week_start.weekday())
+def _summarize_weeks(
+    first_monday: date,
+    weeks: int,
+    by_day: dict[date, list[tuple[Task, bool]]],
+    rating_rows: list[tuple[date, float, int]],
+) -> list[Week]:
+    ratings: dict[date, tuple[float, int]] = {}
+    for day, avg, count in rating_rows:
+        if day < first_monday:
+            continue
+        monday = day - timedelta(days=day.weekday())
         total, n = ratings.get(monday, (0.0, 0))
         ratings[monday] = (total + float(avg) * count, n + count)
 
@@ -103,11 +100,13 @@ def weekly(db: Session, today: date, weeks: int = 8) -> list[Week]:
     return result
 
 
-def most_skipped(db: Session, today: date, days: int = 30, limit: int = 5) -> list[SkippedTask]:
-    """The tasks left undone most often in the last `days` days (not counting today), worst first."""
-    by_day = _due_and_done(db, today - timedelta(days=days), today - timedelta(days=1))
+def _summarize_skipped(
+    by_day: dict[date, list[tuple[Task, bool]]], start: date, limit: int
+) -> list[SkippedTask]:
     counts: dict[int, SkippedTask] = {}
-    for tasks in by_day.values():
+    for day, tasks in by_day.items():
+        if day < start:
+            continue
         for task, was_done in tasks:
             entry = counts.setdefault(task.id, SkippedTask(task.name, 0, 0))
             entry.due += 1
@@ -116,3 +115,59 @@ def most_skipped(db: Session, today: date, days: int = 30, limit: int = 5) -> li
     skipped = [s for s in counts.values() if s.missed]
     skipped.sort(key=lambda s: (-s.missed / s.due, -s.missed, s.name.lower()))
     return skipped[:limit]
+
+
+def summary(
+    db: Session, today: date, weeks: int = 8, skipped_days: int = 30, skipped_limit: int = 5
+) -> tuple[list[Week], list[SkippedTask], float | None, int]:
+    """
+    Everything the Estadísticas page needs, querying tasks/logs/days-off/ratings
+    once instead of repeating the same window for weekly(), most_skipped(), and
+    the 30-day average rating.
+    """
+    this_monday = today - timedelta(days=today.weekday())
+    first_monday = this_monday - timedelta(weeks=weeks - 1)
+    skipped_start = today - timedelta(days=skipped_days)
+    avg_start = today - timedelta(days=29)
+    yesterday = today - timedelta(days=1)
+
+    earliest_day = min(first_monday, skipped_start)
+    by_day = _due_and_done(db, earliest_day, yesterday) if yesterday >= earliest_day else {}
+
+    rating_rows = (
+        db.query(TaskCheck.day, func.avg(TaskCheck.rating), func.count(TaskCheck.rating))
+        .filter(TaskCheck.day >= min(first_monday, avg_start), TaskCheck.rating.isnot(None))
+        .group_by(TaskCheck.day)
+        .all()
+    )
+
+    week_list = _summarize_weeks(first_monday, weeks, by_day, rating_rows)
+    skipped = _summarize_skipped(by_day, skipped_start, skipped_limit)
+
+    total_score = sum(float(avg) * count for day, avg, count in rating_rows if day >= avg_start)
+    rated_count = sum(count for day, _, count in rating_rows if day >= avg_start)
+    avg_rating = (total_score / rated_count) if rated_count else None
+    return week_list, skipped, avg_rating, rated_count
+
+
+def weekly(db: Session, today: date, weeks: int = 8) -> list[Week]:
+    """The last `weeks` weeks (Monday to Sunday), oldest first; the current one counts up to yesterday."""
+    this_monday = today - timedelta(days=today.weekday())
+    first_monday = this_monday - timedelta(weeks=weeks - 1)
+    yesterday = today - timedelta(days=1)
+    by_day = _due_and_done(db, first_monday, yesterday) if yesterday >= first_monday else {}
+
+    rating_rows = (
+        db.query(TaskCheck.day, func.avg(TaskCheck.rating), func.count(TaskCheck.rating))
+        .filter(TaskCheck.day >= first_monday, TaskCheck.rating.isnot(None))
+        .group_by(TaskCheck.day)
+        .all()
+    )
+    return _summarize_weeks(first_monday, weeks, by_day, rating_rows)
+
+
+def most_skipped(db: Session, today: date, days: int = 30, limit: int = 5) -> list[SkippedTask]:
+    """The tasks left undone most often in the last `days` days (not counting today), worst first."""
+    start = today - timedelta(days=days)
+    by_day = _due_and_done(db, start, today - timedelta(days=1))
+    return _summarize_skipped(by_day, start, limit)

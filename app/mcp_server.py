@@ -18,20 +18,28 @@ from pathlib import Path
 # may not be on sys.path. This ensures `app.*` imports always resolve.
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from datetime import date, timezone
+from datetime import timezone
 from mcp.server.mcpserver import MCPServer
 
 from app.database import get_db
-from app.models import User, Task
+from app.models import User, Task, TaskCheck
 from app.services.task_service import (
     LOCAL_TZ,
+    WEEKDAY_SHORT,
     get_pending_tasks_today,
     get_completed_tasks_for_today,
     complete_task as svc_complete_task,
     remove_task as svc_remove_task,
     create_task as svc_create_task,
+    parse_frequency_value,
 )
-from app.services.check_service import local_today, task_needs_photo
+from app.services.check_service import (
+    KIND_PHOTO,
+    delete_unrated_checks_of_task,
+    local_today,
+    task_needs_photo,
+)
+from app.services.photo_service import delete_photo
 from app.services.grocery_service import (
     get_active_list,
     add_to_active_list,
@@ -63,74 +71,29 @@ def _parse_freq_config(ftype: str, fvalue: str) -> tuple[dict, str | None]:
     Convert a frequency_value string into the JSON config dict the Task model stores.
     Returns (config_dict, None) on success or ({}, error_message) on failure.
     """
-    no_value_types = {"daily", "weekly_any", "monthly_any", "bimonthly_any"}
-    if ftype in no_value_types:
-        return {}, None
+    try:
+        return parse_frequency_value(ftype, fvalue), None
+    except ValueError as e:
+        return {}, str(e)
 
-    if ftype == "every_x_days":
-        try:
-            days = int(fvalue)
-            if days < 1:
-                raise ValueError
-        except ValueError:
-            return {}, f"every_x_days requires a positive integer for frequency_value, got '{fvalue}'."
-        return {"days": days}, None
 
-    if ftype == "weekly":
-        try:
-            wd = int(fvalue)
-            if not 0 <= wd <= 6:
-                raise ValueError
-        except ValueError:
-            return {}, f"weekly requires a weekday 0–6 (0=Mon, 6=Sun), got '{fvalue}'."
-        return {"weekday": wd}, None
-
-    if ftype == "specific_days":
-        try:
-            parts = [int(p.strip()) for p in fvalue.split(",") if p.strip()]
-            if not parts or any(p < 0 or p > 6 for p in parts):
-                raise ValueError
-        except ValueError:
-            return {}, f"specific_days requires comma-separated weekdays 0–6, got '{fvalue}'."
-        return {"weekdays": sorted(set(parts))}, None
-
-    if ftype == "monthly":
-        try:
-            day = int(fvalue)
-            if not 1 <= day <= 31:
-                raise ValueError
-        except ValueError:
-            return {}, f"monthly requires a day of month 1–31, got '{fvalue}'."
-        return {"day": day}, None
-
-    if ftype == "once":
-        try:
-            parsed = date.fromisoformat(fvalue)
-        except ValueError:
-            return {}, f"once requires a date in YYYY-MM-DD format, got '{fvalue}'."
-        return {"date": parsed.isoformat()}, None
-
-    return {}, f"Unknown frequency_type '{ftype}'."
+_PLAIN_FREQ_LABELS = {
+    "daily": "Diario",
+    "weekly_any": "Semanal (cualquier día)",
+    "monthly_any": "Mensual (cualquier día)",
+    "bimonthly_any": "Bimestral (cualquier día)",
+}
 
 
 def _format_freq(ftype: str, config: dict) -> str:
-    labels = {
-        "daily": "Diario",
-        "weekly_any": "Semanal (cualquier día)",
-        "monthly_any": "Mensual (cualquier día)",
-        "bimonthly_any": "Bimestral (cualquier día)",
-    }
-    if ftype in labels:
-        return labels[ftype]
+    if ftype in _PLAIN_FREQ_LABELS:
+        return _PLAIN_FREQ_LABELS[ftype]
     if ftype == "every_x_days":
         return f"Cada {config.get('days', '?')} días"
     if ftype == "weekly":
-        days = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
-        wd = config.get("weekday", 0)
-        return f"Semanal ({days[wd]})"
+        return f"Semanal ({WEEKDAY_SHORT[config.get('weekday', 0)]})"
     if ftype == "specific_days":
-        days = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
-        names = ", ".join(days[d] for d in config.get("weekdays", []))
+        names = ", ".join(WEEKDAY_SHORT[d] for d in config.get("weekdays", []))
         return f"Días específicos ({names})"
     if ftype == "monthly":
         return f"Mensual (día {config.get('day', '?')})"
@@ -156,6 +119,13 @@ def list_pending_tasks() -> list[dict]:
     today = local_today()
     with get_db() as db:
         tasks = get_pending_tasks_today(db)
+        photo_needed = {
+            tid for (tid,) in db.query(TaskCheck.task_id).filter(
+                TaskCheck.day == today,
+                TaskCheck.kind == KIND_PHOTO,
+                TaskCheck.photo_path.is_(None),
+            )
+        }
         return [
             {
                 "id": t.id,
@@ -163,7 +133,7 @@ def list_pending_tasks() -> list[dict]:
                 "description": t.description or "",
                 "frequency": _format_freq(t.frequency_type, t.frequency_config or {}),
                 "frequency_type": t.frequency_type,
-                "requires_photo": task_needs_photo(db, t.id, today),
+                "requires_photo": t.id in photo_needed,
             }
             for t in tasks
         ]
@@ -211,7 +181,6 @@ def complete_task(task_id: int, user_name: str) -> str:
             return (f"'{task.name}' is one of today's photo checks: it can only be "
                     "completed from the app, by taking a photo of the finished work.")
         svc_complete_task(db, task_id, user_id)
-        db.commit()
         return f"✓ '{task.name}' marked as completed by {user_name}."
 
 
@@ -244,7 +213,6 @@ def add_task(
 
     with get_db() as db:
         task = svc_create_task(db, name, description, frequency_type, config)
-        db.commit()
         return f"✓ Task '{task.name}' created ({_format_freq(frequency_type, config)})."
 
 
@@ -263,8 +231,10 @@ def delete_task(task_id: int) -> str:
             return f"Task with id {task_id} not found or already inactive."
         name = task.name
         svc_remove_task(db, task_id)
-        db.commit()
-        return f"✓ Task '{name}' deactivated."
+        photos = delete_unrated_checks_of_task(db, task_id)
+    for path in photos:
+        delete_photo(path)
+    return f"✓ Task '{name}' deactivated."
 
 
 # ============================================================
@@ -308,8 +278,7 @@ def add_to_shopping_list(item_name: str, user_name: str) -> str:
         return err
 
     with get_db() as db:
-        add_to_active_list(db, item_name=item_name, user_id=user_id)
-        db.commit()
+        add_to_active_list(db, item_name=item_name, user_id=user_id, category="Otros")
         return f"✓ '{item_name}' added to the shopping list by {user_name}."
 
 
@@ -324,7 +293,6 @@ def mark_item_purchased(entry_id: int) -> str:
     """
     with get_db() as db:
         mark_as_purchased(db, entry_id)
-        db.commit()
         return f"✓ Item (entry {entry_id}) marked as purchased."
 
 
@@ -339,7 +307,6 @@ def remove_from_shopping_list(entry_id: int) -> str:
     """
     with get_db() as db:
         remove_from_active_list(db, entry_id)
-        db.commit()
         return f"✓ Item (entry {entry_id}) removed from the shopping list."
 
 

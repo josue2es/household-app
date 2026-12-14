@@ -17,7 +17,7 @@ from app import auth, theme
 from app.live import LiveView
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_LABELS
-from app.services.task_service import LOCAL_TZ
+from app.services.task_service import LOCAL_TZ, MONTH_SHORT as MONTH_NAMES, WEEKDAY_NAMES
 from app.services.check_service import (
     local_today,
     pending_review_count,
@@ -49,26 +49,29 @@ NAV_BY_ROLE = {
 # Largest photo the browser will upload (phone photos are usually 2-8 MB).
 MAX_PHOTO_BYTES = 15_000_000
 
-WEEKDAY_NAMES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
-MONTH_NAMES = ["ene", "feb", "mar", "abr", "may", "jun",
-               "jul", "ago", "sep", "oct", "nov", "dic"]
-
 
 @contextmanager
-def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = "", back: str | None = None):
+def mobile_layout(
+    title: str,
+    active_tab: str = "tasks",
+    subtitle: str = "",
+    back: str | None = None,
+    user: dict | None = None,
+):
     """
     Context manager that renders the standard mobile shell.
 
     Usage:
-        with mobile_layout("My Page", active_tab="tasks"):
+        with mobile_layout("My Page", active_tab="tasks", user=user):
             ui.label("This goes in the body")
 
     active_tab: a key of NAV_ITEMS — highlights the corresponding nav item.
     The nav shows the tabs of the logged-in user's role (NAV_BY_ROLE).
     subtitle: optional small line under the title (e.g. today's date).
     back: optional page that a ← button before the title goes back to.
+    user: already-loaded user dict from _page_user(), avoiding a duplicate DB lookup.
     """
-    user = auth.current_user() or {}
+    user = user if user is not None else (auth.current_user() or {})
     role = user.get("role", ROLE_HOUSEKEEPER)
 
     dark = theme.apply_theme()
@@ -92,19 +95,25 @@ def mobile_layout(title: str, active_tab: str = "tasks", subtitle: str = "", bac
         yield  # caller's content goes here
 
     # --- Bottom navigation ---
+    has_badges = role in (ROLE_HOUSEKEEPER, ROLE_MANAGER)
+    last_badges: dict[str, int] = {}
     with ui.footer().classes("hogar-nav p-0"):
         @ui.refreshable
         def nav():
-            badges = _nav_badges(role)
+            nonlocal last_badges
+            last_badges = _nav_badges(role)
             with ui.row().classes(f"w-full {MAX_WIDTH} mx-auto items-stretch gap-0 no-wrap"):
                 for key in NAV_BY_ROLE.get(role, []):
                     icon, label, target = NAV_ITEMS[key]
-                    _nav_button(icon, label, target, key == active_tab, badges.get(key, 0))
+                    _nav_button(icon, label, target, key == active_tab, last_badges.get(key, 0))
 
         nav()
-        # The counters follow what others do (a new photo to review, a new rating)
-        nav_live = LiveView(lambda: _nav_badges(role), nav.refresh)
-    app.storage.client["refresh_nav"] = nav_live.refresh
+        if has_badges:
+            # The counters follow what others do (a new photo to review, a new rating)
+            nav_live = LiveView(lambda: _nav_badges(role), nav.refresh, initial=last_badges)
+            app.storage.client["refresh_nav"] = nav_live.refresh
+        else:
+            app.storage.client["refresh_nav"] = None
 
     # The guide the first time, then the news when there are new entries
     from app import onboarding  # here, not at the top: onboarding uses this module
@@ -301,10 +310,11 @@ def _menu_link(icon: str, label: str, target: str):
 
 def _nav_badges(role: str) -> dict[str, int]:
     """Counters on the nav: what waits on this user."""
-    with get_db() as db:
-        if role == ROLE_HOUSEKEEPER:
+    if role == ROLE_HOUSEKEEPER:
+        with get_db() as db:
             return {"feedback": unseen_feedback_count(db)}
-        if role == ROLE_MANAGER:
+    if role == ROLE_MANAGER:
+        with get_db() as db:
             return {"review": pending_review_count(db, local_today())}
     return {}
 
@@ -387,10 +397,11 @@ def tour_target(element, key: str):
 
 def section_title(text: str, count: int | None = None):
     """An uppercase title above a group of cards, with an optional count. Returns it."""
+    if count is None:
+        return ui.label(text).classes("hogar-section")
     with ui.element("div").classes("hogar-section") as title:
         ui.label(text)
-        if count is not None:
-            ui.label(str(count)).classes("font-medium normal-case")
+        ui.label(str(count)).classes("font-medium normal-case")
     return title
 
 
@@ -399,9 +410,11 @@ def pill(text: str, tone: str = "neutral", icon: str | None = None):
     A small rounded label. tone: neutral, info, success, warning or danger
     (colors in theme.css).
     """
+    if not icon:
+        ui.label(text).classes(f"pill pill-{tone}")
+        return
     with ui.element("span").classes(f"pill pill-{tone}"):
-        if icon:
-            ui.icon(icon, size="14px")
+        ui.icon(icon, size="14px")
         ui.label(text)
 
 
@@ -448,12 +461,15 @@ def photo_url(check_id: int, photo_path: str) -> str:
 
 def photo_view(url: str, classes: str = "w-full h-48 rounded-xl"):
     """A photo that opens full screen when tapped."""
-    with ui.dialog().props("maximized") as dialog:
-        with ui.element("div").classes("w-full h-full bg-black flex items-center justify-center").on(
-            "click", dialog.close
-        ):
-            ui.image(url).props("fit=contain").classes("w-full h-full")
-    ui.image(url).props("fit=cover").classes(f"{classes} cursor-pointer").on("click", dialog.open)
+    def open_fullscreen():
+        with ui.dialog(value=True).props("maximized") as dialog:
+            with ui.element("div").classes("w-full h-full bg-black flex items-center justify-center").on(
+                "click", dialog.close
+            ):
+                ui.image(url).props("fit=contain").classes("w-full h-full")
+        dialog.on("hide", dialog.delete)
+
+    ui.image(url).props("fit=cover").classes(f"{classes} cursor-pointer").on("click", open_fullscreen)
 
 
 def stars(rating: float, size: str = "sm"):
@@ -465,6 +481,55 @@ def star_rating(value: float = 0, size: str = "sm") -> ui.rating:
     """1-5 stars; empty stars are outlined so it's clear which ones are selected."""
     return ui.rating(value=value, max=5, icon="star_border", icon_selected="star",
                      icon_half="star_half", color="amber", size=size)
+
+
+def require_role(*roles: str) -> dict | None:
+    """
+    Re-check that the acting user is still logged in (and has one of `roles`,
+    if given) before a mutating action; otherwise redirect to /login and return None.
+    """
+    user = auth.current_user()
+    if user is None or (roles and user["role"] not in roles):
+        ui.navigate.to("/login")
+        return None
+    return user
+
+
+def confirm_dialog(
+    title: str,
+    body: str,
+    confirm_label: str,
+    on_confirm: Callable[[], None],
+    *,
+    confirm_color: str = "negative",
+) -> None:
+    """Open a two-button confirmation dialog ('Cancelar' + action) and run `on_confirm` on accept."""
+    with ui.dialog() as dialog, ui.card().classes("w-80 p-5 gap-3"):
+        ui.label(title).classes("text-base font-semibold")
+        ui.label(body).classes("text-sm text-muted")
+        with ui.row().classes("w-full gap-2 mt-1"):
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
+
+            def confirm():
+                dialog.close()
+                on_confirm()
+
+            ui.button(confirm_label, on_click=confirm).classes("flex-1").props(f"color={confirm_color}")
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
+def camera_trigger_js(upload_id: int) -> str:
+    """Browser JS handler that opens the phone's rear camera via a hidden ui.upload."""
+    return f"""() => {{
+        const up = document.getElementById('c{upload_id}');
+        const input = up && up.querySelector('input[type=file]');
+        if (input) {{
+            input.setAttribute('accept', 'image/*');
+            input.setAttribute('capture', 'environment');
+            input.click();
+        }}
+    }}"""
 
 
 def camera_button(label: str, on_photo, *, icon: str = "photo_camera",
@@ -533,16 +598,5 @@ def camera_button(label: str, on_photo, *, icon: str = "photo_camera",
     upload.on("failed", handle_failed)
 
     button = ui.button(label, icon=icon).props(props)
-    button.on(
-        "click",
-        js_handler=f"""() => {{
-            const up = document.getElementById('c{upload.id}');
-            const input = up && up.querySelector('input[type=file]');
-            if (input) {{
-                input.setAttribute('accept', 'image/*');
-                input.setAttribute('capture', 'environment');
-                input.click();
-            }}
-        }}""",
-    )
+    button.on("click", js_handler=camera_trigger_js(upload.id))
     return button

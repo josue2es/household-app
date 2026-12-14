@@ -29,21 +29,31 @@ KIND_LABELS = {KIND_PHOTO: "Tu foto"}  # anything else is an inspection
 
 
 def render(user: dict):
-    with mobile_layout("Evaluaciones", active_tab="feedback"):
-        content = ui.refreshable(_build_page)
+    with mobile_layout("Evaluaciones", active_tab="feedback", user=user):
+        last_fp = {"value": ()}
+
+        @ui.refreshable
+        def content():
+            last_fp["value"] = _build_page()
+
         content()
 
         def fingerprint():
             with get_db() as db:
                 return feedback_fingerprint(db, local_today() - timedelta(days=FEEDBACK_DAYS))
 
-        LiveView(fingerprint, content.refresh)  # a new rating shows up on its own
+        LiveView(fingerprint, content.refresh, initial=last_fp["value"])  # a new rating shows up on its own
 
 
-def _build_page():
+def _build_page() -> tuple:
     today = local_today()
     with get_db() as db:
         avg, count = average_rating(db, today - timedelta(days=29))
+        checks = get_feedback(db, today - timedelta(days=FEEDBACK_DAYS))
+        fp = tuple(
+            (c.id, c.rating, c.comment, c.reviewed_at)
+            for c in sorted(checks, key=lambda c: c.id)
+        )
         items = [
             {
                 "id": c.id,
@@ -56,7 +66,7 @@ def _build_page():
                 "photo_url": photo_url(c.id, c.photo_path) if c.photo_path else None,
                 "is_new": c.seen_at is None,
             }
-            for c in get_feedback(db, today - timedelta(days=FEEDBACK_DAYS))
+            for c in checks
         ]
         # Shown now with a "Nuevo" badge; seen from the next visit on.
         mark_feedback_seen(db, [item["id"] for item in items if item["is_new"]])
@@ -74,6 +84,7 @@ def _build_page():
 
     for item in items:
         _render_feedback_card(item)
+    return fp
 
 
 def _render_feedback_card(item: dict):

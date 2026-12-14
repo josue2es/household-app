@@ -128,9 +128,13 @@ def test_no_reminder_on_a_day_off(users, sent):
 
 
 def test_keys_are_made_once(tmp_path, monkeypatch):
-    monkeypatch.setattr(ps, "KEY_FILE", tmp_path / "vapid.pem")
+    import stat
+
+    key_file = tmp_path / "vapid.pem"
+    monkeypatch.setattr(ps, "KEY_FILE", key_file)
     monkeypatch.setattr(ps, "_vapid", None)
     key = ps.public_key()
+    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
     monkeypatch.setattr(ps, "_vapid", None)  # as after a restart
     assert ps.public_key() == key
     assert len(key) == 87  # a P-256 public key, base64url

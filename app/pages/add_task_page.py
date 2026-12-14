@@ -4,11 +4,11 @@ Add or edit a task — a form with a dynamic frequency selector.
 The fields shown change based on the chosen frequency type.
 This is a great example of NiceGUI's reactive UI pattern.
 """
-from datetime import date
 from nicegui import ui
 from app.database import get_db
-from app.models import ROLE_LABELS, Task, User
-from app.ui_helpers import mobile_layout, show_success, show_error, tour_target
+from app.models import ROLE_ADMIN, ROLE_LABELS, ROLE_MANAGER, Task, User
+from app.ui_helpers import mobile_layout, require_role, show_success, show_error, tour_target
+from app.services.check_service import local_today
 from app.services.task_service import create_task, update_task
 
 
@@ -35,13 +35,13 @@ UNASSIGNED = 0  # the "Cualquiera" option (a select's options can't use None)
 BACK_PAGES = {"/tasks", "/tasks/all"}
 
 
-def render(task_id: int | None = None, back: str | None = None):
+def render(task_id: int | None = None, back: str | None = None, user: dict | None = None):
     """The form for a new task, or for editing `task_id`."""
     back = back if back in BACK_PAGES else ("/tasks/all" if task_id else "/tasks")
     task = _load_task(task_id) if task_id else None
     title = "Editar tarea" if task_id else "Nueva tarea"
 
-    with mobile_layout(title, active_tab="tasks", back=back):
+    with mobile_layout(title, active_tab="tasks", back=back, user=user):
         if task_id and task is None:
             with ui.card().classes("w-full p-5 gap-2"):
                 ui.label("Esta tarea ya no existe.").classes("font-medium")
@@ -56,7 +56,7 @@ def render(task_id: int | None = None, back: str | None = None):
             "frequency_type": (task or {}).get("frequency_type", "daily"),
             "assigned": (task or {}).get("assigned") or UNASSIGNED,
             # type-specific fields:
-            "once_date": config.get("date") or date.today().isoformat(),
+            "once_date": config.get("date") or local_today().isoformat(),
             "weekly_day": config.get("weekday", 0),
             "specific_days": list(config.get("weekdays", [])),
             "monthly_day": config.get("day", 1),
@@ -235,6 +235,8 @@ def _day_chip(label: str, idx: int, state: dict):
 
 
 def _save(state: dict, task_id: int | None, back: str):
+    if require_role(ROLE_ADMIN, ROLE_MANAGER) is None:
+        return
     name = (state["name"] or "").strip()
     if not name:
         show_error("El nombre de la tarea es obligatorio")
