@@ -483,6 +483,55 @@ def star_rating(value: float = 0, size: str = "sm") -> ui.rating:
                      icon_half="star_half", color="amber", size=size)
 
 
+def require_role(*roles: str) -> dict | None:
+    """
+    Re-check that the acting user is still logged in (and has one of `roles`,
+    if given) before a mutating action; otherwise redirect to /login and return None.
+    """
+    user = auth.current_user()
+    if user is None or (roles and user["role"] not in roles):
+        ui.navigate.to("/login")
+        return None
+    return user
+
+
+def confirm_dialog(
+    title: str,
+    body: str,
+    confirm_label: str,
+    on_confirm: Callable[[], None],
+    *,
+    confirm_color: str = "negative",
+) -> None:
+    """Open a two-button confirmation dialog ('Cancelar' + action) and run `on_confirm` on accept."""
+    with ui.dialog() as dialog, ui.card().classes("w-80 p-5 gap-3"):
+        ui.label(title).classes("text-base font-semibold")
+        ui.label(body).classes("text-sm text-muted")
+        with ui.row().classes("w-full gap-2 mt-1"):
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
+
+            def confirm():
+                dialog.close()
+                on_confirm()
+
+            ui.button(confirm_label, on_click=confirm).classes("flex-1").props(f"color={confirm_color}")
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
+def camera_trigger_js(upload_id: int) -> str:
+    """Browser JS handler that opens the phone's rear camera via a hidden ui.upload."""
+    return f"""() => {{
+        const up = document.getElementById('c{upload_id}');
+        const input = up && up.querySelector('input[type=file]');
+        if (input) {{
+            input.setAttribute('accept', 'image/*');
+            input.setAttribute('capture', 'environment');
+            input.click();
+        }}
+    }}"""
+
+
 def camera_button(label: str, on_photo, *, icon: str = "photo_camera",
                   props: str = "color=primary") -> ui.button:
     """
@@ -549,16 +598,5 @@ def camera_button(label: str, on_photo, *, icon: str = "photo_camera",
     upload.on("failed", handle_failed)
 
     button = ui.button(label, icon=icon).props(props)
-    button.on(
-        "click",
-        js_handler=f"""() => {{
-            const up = document.getElementById('c{upload.id}');
-            const input = up && up.querySelector('input[type=file]');
-            if (input) {{
-                input.setAttribute('accept', 'image/*');
-                input.setAttribute('capture', 'environment');
-                input.click();
-            }}
-        }}""",
-    )
+    button.on("click", js_handler=camera_trigger_js(upload.id))
     return button

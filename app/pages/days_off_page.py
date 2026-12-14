@@ -6,12 +6,11 @@ from datetime import date
 
 from nicegui import ui
 
-from app import auth
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_MANAGER
 from app.services.check_service import local_today
 from app.services.day_off_service import all_days_off, set_days_off
-from app.ui_helpers import format_day, mobile_layout, tour_target
+from app.ui_helpers import format_day, mobile_layout, require_role, tour_target
 
 
 def render(user: dict):
@@ -31,9 +30,8 @@ def render(user: dict):
             _render_upcoming(initial)
 
         def save(e):
-            current = auth.current_user()
-            if current is None or current["role"] not in (ROLE_ADMIN, ROLE_MANAGER):
-                ui.navigate.to("/login")
+            current = require_role(ROLE_ADMIN, ROLE_MANAGER)
+            if current is None:
                 return
             chosen = {date.fromisoformat(d) for d in (e.value or [])}
             with get_db() as db:

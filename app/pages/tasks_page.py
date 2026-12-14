@@ -1,5 +1,5 @@
 """Tasks dashboard."""
-from datetime import datetime, timedelta
+from datetime import timedelta
 from nicegui import ui, run
 
 from app import auth
@@ -10,11 +10,12 @@ from app.services.day_off_service import days_off_between, is_day_off
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, Task
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, local_time, show_error,
-    format_day, section_title, pill, check_circle_button, undo_snackbar, tour_target,
+    format_day, section_title, pill, check_circle_button, undo_snackbar, tour_target, confirm_dialog,
 )
 from app.services.photo_service import delete_photo
 from app.services.check_service import (
     KIND_PHOTO,
+    local_today,
     ensure_daily_checks,
     get_checks,
     submit_photo,
@@ -23,7 +24,6 @@ from app.services.check_service import (
     checks_fingerprint,
 )
 from app.services.task_service import (
-    LOCAL_TZ,
     SPECIFIC_DATE_TYPES,
     FLEXIBLE_TYPES,
     _active_tasks,
@@ -40,7 +40,7 @@ from sqlalchemy.orm import joinedload
 
 
 def render(user: dict):
-    today = datetime.now(LOCAL_TZ).date()
+    today = local_today()
     with mobile_layout("Tareas", active_tab="tasks", subtitle=format_day(today).capitalize(), user=user):
         # Kept across refreshes: today or the week, and whether the
         # "Completadas" list is open.
@@ -77,14 +77,14 @@ def render(user: dict):
 
 def _fingerprint() -> tuple:
     """What this page shows, in short: it changes whenever the page should (app/live.py)."""
-    today = datetime.now(LOCAL_TZ).date()
+    today = local_today()
     with get_db() as db:
         return today, tasks_fingerprint(db), checks_fingerprint(db, today), is_day_off(db, today)
 
 
 def _build_page(user: dict, view: dict, refresh):
     """The page's content. `refresh()` rebuilds it in place after a change."""
-    today = datetime.now(LOCAL_TZ).date()
+    today = local_today()
 
     # The housekeeper's first visit of the day draws the day's checks.
     is_housekeeper = user["role"] == ROLE_HOUSEKEEPER
@@ -228,7 +228,7 @@ def _assignee_label(task, user: dict) -> str | None:
 
 def _build_week(user: dict):
     """The next 7 days: each day's fixed-day tasks, days off, and the flexible tasks' deadlines."""
-    today = datetime.now(LOCAL_TZ).date()
+    today = local_today()
     days = [today + timedelta(days=i) for i in range(7)]
     for_user = user["id"] if user["role"] == ROLE_HOUSEKEEPER else None
 
@@ -405,30 +405,23 @@ def _render_photo_check_card(check: dict, refresh):
 
 
 def _confirm_undo_proof(check_id: int, refresh):
-    with ui.dialog() as dialog, ui.card().classes("w-80 p-5 gap-3"):
-        ui.label("¿Quitar la foto?").classes("text-base font-semibold")
-        ui.label("La tarea vuelve a pendiente y tendrás que tomar otra foto.").classes(
-            "text-sm text-muted"
-        )
-        with ui.row().classes("w-full gap-2 mt-1"):
-            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props(
-                "outline color=subtle"
-            )
+    def confirm():
+        try:
+            with get_db() as db:
+                old_photo = undo_proof(db, check_id)
+        except ValueError as e:
+            show_error(str(e))
+            return
+        delete_photo(old_photo)
+        ui.notify("Tarea reactivada", type="info", position="top")
+        refresh()
 
-            def confirm():
-                dialog.close()
-                try:
-                    with get_db() as db:
-                        old_photo = undo_proof(db, check_id)
-                except ValueError as e:
-                    show_error(str(e))
-                    return
-                delete_photo(old_photo)
-                ui.notify("Tarea reactivada", type="info", position="top")
-                refresh()
-
-            ui.button("Quitar", on_click=confirm).classes("flex-1").props("color=negative")
-    dialog.open()
+    confirm_dialog(
+        "¿Quitar la foto?",
+        "La tarea vuelve a pendiente y tendrás que tomar otra foto.",
+        "Quitar",
+        confirm,
+    )
 
 
 def _render_pending_row(refresh, task_id, name, desc, ftype, fconfig,
@@ -499,12 +492,11 @@ def _complete(task_id: int, name: str, refresh):
         return
     with get_db() as db:
         # The page may predate today's draw: photo tasks need their photo.
-        if task_needs_photo(db, task_id, datetime.now(LOCAL_TZ).date()):
+        if task_needs_photo(db, task_id, local_today()):
             ui.notify("Esta tarea requiere una foto", type="warning", position="top")
             refresh()
             return
         log_id = complete_task(db, task_id, user_id).id
-        db.commit()
     refresh()
     undo_snackbar(f"«{name}» completada", lambda: _undo(log_id, refresh))
 
@@ -512,7 +504,6 @@ def _complete(task_id: int, name: str, refresh):
 def _undo(log_id: int, refresh, notify: bool = False):
     with get_db() as db:
         undo_task_completion(db, log_id)
-        db.commit()
     if notify:
         ui.notify("Tarea reactivada", type="info", position="top")
     refresh()

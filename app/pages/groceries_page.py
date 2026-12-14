@@ -15,10 +15,12 @@ from app.database import get_db
 from app.live import LiveView
 from app.models import ROLE_ADMIN
 from app.ui_helpers import (
-    mobile_layout, show_success, show_error, empty_state, undo_snackbar, tour_target,
+    MAX_PHOTO_BYTES, mobile_layout, show_success, show_error, empty_state,
+    undo_snackbar, tour_target, check_circle_button, camera_trigger_js,
 )
 from app.services.grocery_service import (
     CATEGORIES,
+    category_sort_key,
     get_active_list,
     search_suggestions,
     add_to_active_list,
@@ -41,9 +43,6 @@ from app.services.vision_service import (
 )
 
 log = logging.getLogger("household.photo")
-
-# Largest photo the browser will upload (phone photos are usually 2-8 MB).
-MAX_PHOTO_BYTES = 15_000_000
 
 # An icon for each category (Material Icons names); others get "category".
 CATEGORY_ICONS = {
@@ -368,18 +367,7 @@ def _render_photo_identify(name_input, catalog: dict, on_added) -> bool:
     photo_btn = tour_target(ui.button(icon="photo_camera").props(
         "round outline color=primary aria-label='Identificar con foto'"
     ), "grocery-photo")
-    photo_btn.on(
-        "click",
-        js_handler=f"""() => {{
-            const up = document.getElementById('c{upload.id}');
-            const input = up && up.querySelector('input[type=file]');
-            if (input) {{
-                input.setAttribute('accept', 'image/*');
-                input.setAttribute('capture', 'environment');
-                input.click();
-            }}
-        }}""",
-    )
+    photo_btn.on("click", js_handler=camera_trigger_js(upload.id))
     return True
 
 
@@ -524,12 +512,6 @@ def _show_photo_confirm_dialog(
     dialog.open()
 
 
-def _category_order(category: str) -> tuple[int, str]:
-    """Categories in the CATEGORIES order (roughly a walk through the store), unknown ones last."""
-    position = CATEGORIES.index(category) if category in CATEGORIES else len(CATEGORIES)
-    return position, category
-
-
 def _render_active_list(catalog: dict, refresh):
     """Suggestions, then the pending items grouped by category, one card per category."""
     with get_db() as db:
@@ -561,7 +543,7 @@ def _render_active_list(catalog: dict, refresh):
     for entry_id, name, category, added_by, added_by_id, note, _ in active_data:
         by_cat.setdefault(category, []).append((entry_id, name, added_by, added_by_id, note))
 
-    for category in sorted(by_cat.keys(), key=_category_order):
+    for category in sorted(by_cat.keys(), key=category_sort_key):
         with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
             with ui.row().classes("w-full items-center gap-2 px-4 pt-3 pb-1 no-wrap"):
                 ui.icon(CATEGORY_ICONS.get(category, "category"), size="18px").classes("text-primary")
@@ -615,11 +597,10 @@ def _share():
 def _render_grocery_row(entry_id: int, name: str, added_by: str, added_by_id: int, note: str | None, refresh):
     """One item: tap the circle or the name to mark it as bought."""
     with ui.element("div").classes("hogar-row"):
-        tour_target(ui.button(
-            icon="radio_button_unchecked",
-            on_click=lambda: _on_purchased(entry_id, name, refresh),
-        ).props("flat round color=primary size=lg padding='6px' aria-label='Marcar como comprado'"),
-            "grocery-check")
+        tour_target(
+            check_circle_button(lambda: _on_purchased(entry_id, name, refresh), label="Marcar como comprado"),
+            "grocery-check",
+        )
 
         with ui.column().classes("gap-0 flex-1 min-w-0 cursor-pointer").on(
             "click", lambda: _on_purchased(entry_id, name, refresh)

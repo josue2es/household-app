@@ -6,10 +6,9 @@ Admin accounts are listed but managed with the Admin CLI only
 """
 from nicegui import ui
 
-from app import auth
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_LABELS
-from app.ui_helpers import mobile_layout, show_error, show_success, tour_target
+from app.ui_helpers import mobile_layout, require_role, show_error, show_success, tour_target
 from app.services.user_service import (
     MANAGED_ROLES,
     AVATAR_COLORS,
@@ -103,18 +102,9 @@ def _render_user_card(user_id, name, role, color, is_active, refresh_fn):
                         ).props("dense")
 
 
-def _is_admin() -> bool:
-    """Whether the acting user is (still) an admin; sends anyone else to the login page."""
-    user = auth.current_user()
-    if user is None or user["role"] != ROLE_ADMIN:
-        ui.navigate.to("/login")
-        return False
-    return True
-
-
 def _apply(change, message: str, refresh_fn):
     """Run `change(db)`, then report and refresh."""
-    if not _is_admin():
+    if require_role(ROLE_ADMIN) is None:
         return
     try:
         with get_db() as db:
@@ -181,7 +171,7 @@ def _new_user_dialog(refresh_fn):
             )
 
             def confirm():
-                if not _is_admin():
+                if require_role(ROLE_ADMIN) is None:
                     return
                 if password_input.value != repeat_input.value:
                     show_error("Las contraseñas no coinciden")
@@ -213,7 +203,7 @@ def _password_dialog(user_id: int, name: str):
             )
 
             def confirm():
-                if not _is_admin():
+                if require_role(ROLE_ADMIN) is None:
                     return
                 if password_input.value != repeat_input.value:
                     show_error("Las contraseñas no coinciden")
