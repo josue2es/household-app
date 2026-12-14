@@ -16,7 +16,7 @@ from app.live import LiveView
 from app.models import ROLE_ADMIN
 from app.ui_helpers import (
     MAX_PHOTO_BYTES, mobile_layout, show_success, show_error, empty_state,
-    undo_snackbar, tour_target, check_circle_button, camera_trigger_js,
+    undo_snackbar, tour_target, check_circle_button, camera_trigger_js, require_role,
 )
 from app.services.grocery_service import (
     CATEGORIES,
@@ -125,10 +125,10 @@ def _render_smart_add(catalog: dict, on_added, is_admin: bool):
                     ui.notify(f"«{raw}» ya está en la lista", type="info", position="top")
                     name_input.set_value("")
                     return
-                user_id = auth.current_user_id()
-                if user_id is None:
-                    ui.navigate.to("/login")
+                current = require_role()
+                if current is None:
                     return
+                user_id = current["id"]
 
                 if raw.lower() in catalog["categories"]:
                     # Existing catalog item — category already stored in DB, no need to ask.
@@ -228,10 +228,10 @@ def _render_voice_button(name_input, catalog: dict, on_added):
 
 async def _add_spoken(names: list[str], catalog: dict, refresh):
     """Add what was dictated: catalog items as they are, new ones in Gemini's category (or Otros)."""
-    user_id = auth.current_user_id()
-    if user_id is None:
-        ui.navigate.to("/login")
+    current = require_role()
+    if current is None:
         return
+    user_id = current["id"]
     new = [n for n in names if n.lower() not in catalog["categories"]]
     guesses = (await _guess_categories(new)) if new else {}
     added, added_ids = [], []
@@ -249,6 +249,8 @@ async def _add_spoken(names: list[str], catalog: dict, refresh):
         return
 
     def take_back():
+        if require_role() is None:
+            return
         with get_db() as db:
             for entry_id in added_ids:
                 remove_from_active_list(db, entry_id)
@@ -409,6 +411,8 @@ def _show_category_dialog(item_name: str, user_id: int, name_input, on_added):
 def _change_category(item_name: str, refresh):
     """The ⋮ menu's "Cambiar categoría" (and "Cambiar" after Gemini guessed one)."""
     def move(category: str):
+        if require_role() is None:
+            return
         try:
             with get_db() as db:
                 set_item_category(db, item_name, category)
@@ -499,13 +503,12 @@ def _show_photo_confirm_dialog(
                 if not chosen_name:
                     show_error("El nombre no puede estar vacío")
                     return
-                user_id = auth.current_user_id()
-                if user_id is None:
+                current = require_role()
+                if current is None:
                     dialog.close()
-                    ui.navigate.to("/login")
                     return
                 dialog.close()
-                _do_add(chosen_name, cat_select.value, user_id, name_input, on_added)
+                _do_add(chosen_name, cat_select.value, current["id"], name_input, on_added)
 
             ui.button("Agregar", on_click=confirm).classes("flex-1").props("color=primary")
 
@@ -564,15 +567,16 @@ def _render_suggestions(names: list[str], refresh):
 
 
 def _quick_add(name: str, refresh):
-    user_id = auth.current_user_id()
-    if user_id is None:
-        ui.navigate.to("/login")
+    current = require_role()
+    if current is None:
         return
     with get_db() as db:
-        entry_id = add_to_active_list(db, item_name=name, user_id=user_id).id
+        entry_id = add_to_active_list(db, item_name=name, user_id=current["id"]).id
     refresh()
 
     def take_back():
+        if require_role() is None:
+            return
         with get_db() as db:
             remove_from_active_list(db, entry_id)
         refresh()
@@ -636,6 +640,9 @@ def _note_dialog(entry_id: int, name: str, note: str | None, refresh):
         )
 
         def save():
+            if require_role() is None:
+                dialog.close()
+                return
             try:
                 with get_db() as db:
                     set_note(db, entry_id, field.value or "")
@@ -653,6 +660,8 @@ def _note_dialog(entry_id: int, name: str, note: str | None, refresh):
 
 
 def _on_purchased(entry_id: int, name: str, refresh):
+    if require_role() is None:
+        return
     with get_db() as db:
         mark_as_purchased(db, entry_id)
     refresh()
@@ -660,17 +669,23 @@ def _on_purchased(entry_id: int, name: str, refresh):
 
 
 def _undo_purchase(entry_id: int, refresh):
+    if require_role() is None:
+        return
     with get_db() as db:
         undo_purchase(db, entry_id)
     refresh()
 
 
 def _on_removed(entry_id: int, name: str, added_by_id: int, note: str | None, refresh):
+    if require_role() is None:
+        return
     with get_db() as db:
         remove_from_active_list(db, entry_id)
     refresh()
 
     def put_back():
+        if require_role() is None:
+            return
         # Re-adding by name finds the catalog item, so its category is kept.
         with get_db() as db:
             entry = add_to_active_list(db, item_name=name, user_id=added_by_id)

@@ -6,8 +6,8 @@ This is a great example of NiceGUI's reactive UI pattern.
 """
 from nicegui import ui
 from app.database import get_db
-from app.models import ROLE_LABELS, Task, User
-from app.ui_helpers import mobile_layout, show_success, show_error, tour_target
+from app.models import ROLE_ADMIN, ROLE_LABELS, ROLE_MANAGER, Task, User
+from app.ui_helpers import mobile_layout, require_role, show_success, show_error, tour_target
 from app.services.check_service import local_today
 from app.services.task_service import create_task, update_task
 
@@ -235,6 +235,8 @@ def _day_chip(label: str, idx: int, state: dict):
 
 
 def _save(state: dict, task_id: int | None, back: str):
+    if require_role(ROLE_ADMIN, ROLE_MANAGER) is None:
+        return
     name = (state["name"] or "").strip()
     if not name:
         show_error("El nombre de la tarea es obligatorio")

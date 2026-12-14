@@ -2,7 +2,6 @@
 from datetime import timedelta
 from nicegui import ui, run
 
-from app import auth
 from app.database import get_db
 from app.live import LiveView
 from app.services.push_service import notify_new_photo
@@ -11,6 +10,7 @@ from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, Task
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, local_time, show_error,
     format_day, section_title, pill, check_circle_button, undo_snackbar, tour_target, confirm_dialog,
+    require_role,
 )
 from app.services.photo_service import delete_photo
 from app.services.check_service import (
@@ -368,9 +368,8 @@ def _render_photo_check_card(check: dict, refresh):
                 pill("Requiere foto", "warning")
 
             async def on_photo(image_bytes, check_id=check["id"], task_name=check["name"]):
-                current = auth.current_user()
+                current = require_role()
                 if current is None:
-                    ui.navigate.to("/login")
                     return
                 await run.io_bound(submit_photo, check_id, current["id"], image_bytes)
                 ui.notify("¡Foto guardada y tarea completada!", type="positive", position="top")
@@ -406,6 +405,8 @@ def _render_photo_check_card(check: dict, refresh):
 
 def _confirm_undo_proof(check_id: int, refresh):
     def confirm():
+        if require_role() is None:
+            return
         try:
             with get_db() as db:
                 old_photo = undo_proof(db, check_id)
@@ -486,9 +487,8 @@ def _render_completed_row(refresh, task_name, log_id, user_name, color, complete
 
 
 def _complete(task_id: int, name: str, refresh):
-    user_id = auth.current_user_id()
-    if user_id is None:
-        ui.navigate.to("/login")
+    current = require_role()
+    if current is None:
         return
     with get_db() as db:
         # The page may predate today's draw: photo tasks need their photo.
@@ -496,12 +496,14 @@ def _complete(task_id: int, name: str, refresh):
             ui.notify("Esta tarea requiere una foto", type="warning", position="top")
             refresh()
             return
-        log_id = complete_task(db, task_id, user_id).id
+        log_id = complete_task(db, task_id, current["id"]).id
     refresh()
     undo_snackbar(f"«{name}» completada", lambda: _undo(log_id, refresh))
 
 
 def _undo(log_id: int, refresh, notify: bool = False):
+    if require_role() is None:
+        return
     with get_db() as db:
         undo_task_completion(db, log_id)
     if notify:
