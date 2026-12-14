@@ -4,11 +4,11 @@ Add or edit a task — a form with a dynamic frequency selector.
 The fields shown change based on the chosen frequency type.
 This is a great example of NiceGUI's reactive UI pattern.
 """
-from datetime import date
 from nicegui import ui
 from app.database import get_db
 from app.models import ROLE_LABELS, Task, User
 from app.ui_helpers import mobile_layout, show_success, show_error, tour_target
+from app.services.check_service import local_today
 from app.services.task_service import create_task, update_task
 
 
@@ -56,7 +56,7 @@ def render(task_id: int | None = None, back: str | None = None, user: dict | Non
             "frequency_type": (task or {}).get("frequency_type", "daily"),
             "assigned": (task or {}).get("assigned") or UNASSIGNED,
             # type-specific fields:
-            "once_date": config.get("date") or date.today().isoformat(),
+            "once_date": config.get("date") or local_today().isoformat(),
             "weekly_day": config.get("weekday", 0),
             "specific_days": list(config.get("weekdays", [])),
             "monthly_day": config.get("day", 1),
