@@ -19,11 +19,20 @@ Usage, in a page's render():
     live = LiveView(fingerprint, content.refresh)
 """
 from collections.abc import Callable
+from datetime import datetime
 
 from nicegui import context, ui
 
+from app.database import db_epoch
+from app.services.task_service import LOCAL_TZ
+
 POLL_SECONDS = 4
 _UNSET = object()
+
+
+def default_epoch() -> tuple:
+    """Changes whenever the database is written (by any process) or the local date rolls over."""
+    return (db_epoch(), datetime.now(LOCAL_TZ).date())
 
 
 class LiveView:
@@ -36,10 +45,13 @@ class LiveView:
     """
 
     def __init__(self, fingerprint: Callable[[], object], redraw: Callable[[], None], *,
-                 ask_first: bool = False, seconds: float = POLL_SECONDS, initial: object = _UNSET):
+                 ask_first: bool = False, seconds: float = POLL_SECONDS,
+                 initial: object = _UNSET, epoch: Callable[[], object] | None = default_epoch):
         self._fingerprint = fingerprint
         self._redraw = redraw
         self._ask_first = ask_first
+        self._epoch = epoch
+        self._last_epoch = epoch() if epoch is not None else None
         self._last = fingerprint() if initial is _UNSET else initial
         self._prompt: ui.element | None = None
         self._client = context.client
@@ -49,18 +61,28 @@ class LiveView:
         """Redraw now, after a change made on this page (and don't redraw again for it)."""
         self._hide_prompt()
         self._redraw()
+        self._last_epoch = self._epoch() if self._epoch is not None else None
         self._last = self._fingerprint()
 
     def _check(self) -> None:
+        if self._epoch is not None:
+            current_epoch = self._epoch()
+            if current_epoch == self._last_epoch:
+                return
+        else:
+            current_epoch = None
         current = self._fingerprint()
         if current == self._last:
+            self._last_epoch = current_epoch
             return
         if self._popup_open():
             return  # redrawing would close it; try again on the next tick
         if self._ask_first:
+            self._last_epoch = current_epoch
             self._show_prompt()
             return
         self._last = current
+        self._last_epoch = current_epoch
         self._redraw()
 
     def _popup_open(self) -> bool:

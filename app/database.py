@@ -7,7 +7,7 @@ and provides a way to get a "session" (a temporary workspace for queries).
 import os
 from pathlib import Path
 from dotenv import load_dotenv
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 from contextlib import contextmanager
 
@@ -39,6 +39,39 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     echo=False,  # Set True to see every SQL query in the console (great for debugging!)
 )
+
+# Incremented whenever this process executes a non-read SQL statement, so
+# live polling (app/live.py) can skip ORM queries when nothing has changed.
+_local_writes = 0
+
+
+@event.listens_for(engine, "after_cursor_execute")
+def _track_local_writes(conn, cursor, statement, parameters, context, executemany):
+    global _local_writes
+    first = statement.lstrip()[:6].upper()
+    if first not in ("SELECT", "PRAGMA"):
+        _local_writes += 1
+
+
+def db_epoch() -> tuple:
+    """
+    Lightweight change token for live polling (app/live.py).
+
+    Combines this process's write counter with SQLite's 4-byte file change
+    counter (header bytes 24-27) and file metadata, catching writes from both
+    the web app and external processes (MCP server, Admin CLI) without opening
+    a SQLAlchemy session or keeping a file handle open.
+    """
+    try:
+        st = DB_PATH.stat()
+        with DB_PATH.open("rb") as f:
+            f.seek(24)
+            change_counter = f.read(4)
+        file_sig = (st.st_ino, st.st_size, st.st_mtime_ns, change_counter)
+    except OSError:
+        file_sig = None
+    return (_local_writes, file_sig)
+
 
 # --- The Session Factory ---
 # `SessionLocal()` produces a fresh session whenever called.

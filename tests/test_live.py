@@ -87,7 +87,11 @@ def test_live_view_redraws_only_on_change_and_skips_when_popup_open(monkeypatch)
     monkeypatch.setattr(live_mod, "context", SimpleNamespace(client=FakeClient()))
     monkeypatch.setattr(live_mod.ui, "timer", lambda sec, cb: timers.append((sec, cb)))
 
-    lv = LiveView(lambda: state["fp"], lambda: state.__setitem__("redraws", state["redraws"] + 1))
+    lv = LiveView(
+        lambda: state["fp"],
+        lambda: state.__setitem__("redraws", state["redraws"] + 1),
+        epoch=None,
+    )
     monkeypatch.setattr(lv, "_popup_open", lambda: state["popup"])
 
     assert len(timers) == 1
@@ -109,3 +113,54 @@ def test_live_view_redraws_only_on_change_and_skips_when_popup_open(monkeypatch)
     assert state["redraws"] == 2
     lv._check()
     assert state["redraws"] == 2
+
+
+def test_live_view_db_epoch_skips_idle_and_catches_external_writes(monkeypatch, users):
+    import sqlite3
+    from types import SimpleNamespace
+    import app.live as live_mod
+    from app.database import DB_PATH
+
+    class FakeClient:
+        elements = {}
+        layout = None
+
+    monkeypatch.setattr(live_mod, "context", SimpleNamespace(client=FakeClient()))
+    monkeypatch.setattr(live_mod.ui, "timer", lambda sec, cb: None)
+
+    calls = {"fp": 0, "redraw": 0}
+
+    def fp():
+        calls["fp"] += 1
+        with get_db() as db:
+            return gs.list_fingerprint(db)
+
+    lv = LiveView(fp, lambda: calls.__setitem__("redraw", calls["redraw"] + 1))
+    assert calls["fp"] == 1
+
+    # Idle tick: DB untouched -> fingerprint is NOT called
+    lv._check()
+    assert calls["fp"] == 1
+    assert calls["redraw"] == 0
+
+    # In-process write -> epoch changes -> fingerprint runs and redraws
+    with get_db() as db:
+        gs.add_to_active_list(db, "Leche", users["housekeeper"], "Carnes y Lácteos")
+    lv._check()
+    assert calls["fp"] == 2
+    assert calls["redraw"] == 1
+
+    # Next idle tick -> skipped again
+    lv._check()
+    assert calls["fp"] == 2
+
+    # External SQLite write (like MCP server) -> file change counter bumps -> redraws
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        conn.execute("UPDATE active_shopping_list SET note = '2 L'")
+        conn.commit()
+    finally:
+        conn.close()
+    lv._check()
+    assert calls["fp"] == 3
+    assert calls["redraw"] == 2
