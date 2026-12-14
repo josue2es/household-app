@@ -22,10 +22,12 @@ from app.models import (
     ActiveShoppingItem, BCRYPT_MAX_PASSWORD_BYTES, GroceryItem,
     ROLE_LABELS, ROLES, Task, User,
 )
+from app.services.check_service import delete_unrated_checks_of_task
 from app.services.grocery_service import CATEGORIES
+from app.services.photo_service import delete_photo
 from app.services.task_service import (
     FREQUENCY_LABELS, NO_VALUE_TYPES, WEEKDAY_SHORT,
-    frequency_config_to_value, parse_frequency_value,
+    frequency_config_to_value, parse_frequency_value, remove_task,
 )
 from app.services.user_service import AVATAR_COLORS, MIN_PASSWORD_LENGTH
 
@@ -486,9 +488,10 @@ def delete_task() -> None:
         return
 
     with get_db() as db:
-        t = db.get(Task, task["id"])
-        if t:
-            t.is_active = False
+        remove_task(db, task["id"])
+        photos = delete_unrated_checks_of_task(db, task["id"])
+    for path in photos:
+        delete_photo(path)
     print(f"\n✓ Task '{task['name']}' deactivated.")
 
 

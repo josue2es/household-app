@@ -33,7 +33,13 @@ from app.services.task_service import (
     create_task as svc_create_task,
     parse_frequency_value,
 )
-from app.services.check_service import KIND_PHOTO, local_today, task_needs_photo
+from app.services.check_service import (
+    KIND_PHOTO,
+    delete_unrated_checks_of_task,
+    local_today,
+    task_needs_photo,
+)
+from app.services.photo_service import delete_photo
 from app.services.grocery_service import (
     get_active_list,
     add_to_active_list,
@@ -225,7 +231,10 @@ def delete_task(task_id: int) -> str:
             return f"Task with id {task_id} not found or already inactive."
         name = task.name
         svc_remove_task(db, task_id)
-        return f"✓ Task '{name}' deactivated."
+        photos = delete_unrated_checks_of_task(db, task_id)
+    for path in photos:
+        delete_photo(path)
+    return f"✓ Task '{name}' deactivated."
 
 
 # ============================================================

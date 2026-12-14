@@ -118,3 +118,28 @@ def test_shopping_tools_flow(users):
     assert "marked as purchased" in ms.mark_item_purchased(by_name["Leche"]["entry_id"])
     assert "removed" in ms.remove_from_shopping_list(by_name["Huevos"]["entry_id"])
     assert ms.get_shopping_list() == []
+
+
+def test_delete_task_cleans_up_unrated_checks(users):
+    from datetime import timedelta
+    from app.services import photo_service
+    from factories import jpeg_bytes
+
+    task_id = make_task("Limpiar vidrios")
+    unrated_photo = photo_service.save_photo(jpeg_bytes(), local_today(), 1)
+    rated_photo = photo_service.save_photo(jpeg_bytes(), local_today() - timedelta(days=1), 2)
+    with get_db() as db:
+        db.add(TaskCheck(day=local_today(), kind=cs.KIND_PHOTO, slot=1, task_id=task_id, photo_path=unrated_photo))
+        db.add(TaskCheck(
+            day=local_today() - timedelta(days=1), kind=cs.KIND_PHOTO, slot=1, task_id=task_id,
+            photo_path=rated_photo, rating=5,
+        ))
+
+    assert "deactivated" in ms.delete_task(task_id)
+
+    with get_db() as db:
+        remaining = db.query(TaskCheck).filter(TaskCheck.task_id == task_id).all()
+        assert len(remaining) == 1
+        assert remaining[0].rating == 5
+    assert photo_service.photo_file(unrated_photo) is None
+    assert photo_service.photo_file(rated_photo) is not None

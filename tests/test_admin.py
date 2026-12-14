@@ -139,6 +139,34 @@ def test_task_crud_cli(monkeypatch, capsys):
         assert db.query(Task).one().is_active is False
 
 
+def test_delete_task_cli_cleans_up_unrated_checks(monkeypatch, users):
+    from datetime import timedelta
+    from app.models import TaskCheck
+    from app.services import check_service as cs, photo_service
+    from factories import jpeg_bytes, local_today, make_task
+
+    task_id = make_task("Pulir pisos")
+    unrated_photo = photo_service.save_photo(jpeg_bytes(), local_today(), 10)
+    rated_photo = photo_service.save_photo(jpeg_bytes(), local_today() - timedelta(days=1), 11)
+    with get_db() as db:
+        db.add(TaskCheck(day=local_today(), kind=cs.KIND_PHOTO, slot=1, task_id=task_id, photo_path=unrated_photo))
+        db.add(TaskCheck(
+            day=local_today() - timedelta(days=1), kind=cs.KIND_PHOTO, slot=1, task_id=task_id,
+            photo_path=rated_photo, rating=4,
+        ))
+
+    feed_inputs(monkeypatch, ["1", "Pulir pisos"])
+    admin.delete_task()
+
+    with get_db() as db:
+        assert db.get(Task, task_id).is_active is False
+        remaining = db.query(TaskCheck).filter(TaskCheck.task_id == task_id).all()
+        assert len(remaining) == 1
+        assert remaining[0].rating == 4
+    assert photo_service.photo_file(unrated_photo) is None
+    assert photo_service.photo_file(rated_photo) is not None
+
+
 def test_csv_import_and_export_round_trip(monkeypatch, tmp_path, users):
     groceries_csv = tmp_path / "groceries.csv"
     groceries_csv.write_text(
