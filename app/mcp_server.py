@@ -269,7 +269,7 @@ def add_to_shopping_list(item_name: str, user_name: str) -> str:
         return err
 
     with get_db() as db:
-        add_to_active_list(db, item_name=item_name, user_id=user_id)
+        add_to_active_list(db, item_name=item_name, user_id=user_id, category="Otros")
         return f"✓ '{item_name}' added to the shopping list by {user_name}."
 
 

@@ -100,6 +100,10 @@ def test_complete_task_refuses_photo_check(users):
 
 
 def test_shopping_tools_flow(users):
+    with get_db() as db:
+        from app.models import GroceryItem
+        db.add(GroceryItem(name="Leche", category="Carnes y Lácteos", purchase_count=3))
+
     assert "not found" in ms.add_to_shopping_list("Leche", "Nadie")
     assert "added" in ms.add_to_shopping_list("Leche", "Rosa")
     assert "added" in ms.add_to_shopping_list("Huevos", "Ana")
@@ -108,6 +112,8 @@ def test_shopping_tools_flow(users):
     assert {i["name"] for i in items} == {"Leche", "Huevos"}
     by_name = {i["name"]: i for i in items}
     assert by_name["Leche"]["added_by"] == "Rosa"
+    assert by_name["Leche"]["category"] == "Carnes y Lácteos"
+    assert by_name["Huevos"]["category"] == "Otros"
 
     assert "marked as purchased" in ms.mark_item_purchased(by_name["Leche"]["entry_id"])
     assert "removed" in ms.remove_from_shopping_list(by_name["Huevos"]["entry_id"])
