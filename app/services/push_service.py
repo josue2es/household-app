@@ -59,8 +59,10 @@ def _keys():
             else:
                 _vapid = Vapid()
                 _vapid.generate_keys()
-                _vapid.save_key(str(KEY_FILE))
-                KEY_FILE.chmod(0o600)
+                # Create the key file with 0o600 from the start so it is never readable by others.
+                fd = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(_vapid.private_pem())
                 log.info("Created the push notification keys in %s", KEY_FILE)
         return _vapid
 
