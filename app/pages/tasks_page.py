@@ -459,20 +459,22 @@ def _render_pending_row(refresh, task_id, name, desc, ftype, fconfig,
     with ui.element("div").classes("hogar-row" + (" bg-red-50" if is_overdue else "")):
         tour_target(check_circle_button(lambda: _complete(task_id, name, refresh)), "task-check")
         with ui.column().classes("gap-1 flex-1 min-w-0"):
-            with ui.column().classes("gap-0"):
-                ui.label(name).classes(
-                    "font-medium leading-snug" + (" text-red-800" if is_overdue else "")
-                )
-                if desc:
-                    ui.label(desc).classes("text-xs text-muted")
-            with ui.row().classes("gap-1 flex-wrap"):
+            ui.label(name).classes(
+                "font-medium leading-snug" + (" text-red-800" if is_overdue else "")
+            )
+            if desc:
+                ui.label(desc).classes("text-xs text-muted -mt-1")
+            if assignee or is_overdue or countdown_label:
+                with ui.row().classes("gap-1 flex-wrap"):
+                    pill(freq_label)
+                    if assignee:
+                        pill(assignee, "info", icon="person")
+                    if is_overdue:
+                        pill("Atrasado", "danger", icon="schedule")
+                    if countdown_label:
+                        pill(countdown_label, countdown_tone)
+            else:
                 pill(freq_label)
-                if assignee:
-                    pill(assignee, "info", icon="person")
-                if is_overdue:
-                    pill("Atrasado", "danger", icon="schedule")
-                if countdown_label:
-                    pill(countdown_label, countdown_tone)
 
 
 def _render_completed_row(refresh, task_name, log_id, user_name, color, completed_at):

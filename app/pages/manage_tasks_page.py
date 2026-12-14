@@ -78,14 +78,15 @@ def _task_row(task: dict, refresh):
         with ui.column().classes("gap-1 flex-1 min-w-0 cursor-pointer").on(
             "click", lambda: ui.navigate.to(edit_url)
         ):
-            with ui.column().classes("gap-0"):
-                ui.label(task["name"]).classes("font-medium leading-snug")
-                if task["description"]:
-                    ui.label(task["description"]).classes("text-xs text-muted truncate")
-            with ui.row().classes("gap-1 flex-wrap"):
-                pill(task["frequency"])
-                if task["assignee"]:
+            ui.label(task["name"]).classes("font-medium leading-snug")
+            if task["description"]:
+                ui.label(task["description"]).classes("text-xs text-muted truncate -mt-1 w-full")
+            if task["assignee"]:
+                with ui.row().classes("gap-1 flex-wrap"):
+                    pill(task["frequency"])
                     pill(task["assignee"], "info", icon="person")
+            else:
+                pill(task["frequency"])
         with ui.button(icon="more_vert").props("flat round dense color=subtle aria-label='Opciones'"):
             with ui.menu():
                 ui.menu_item("Editar", on_click=lambda: ui.navigate.to(edit_url)).props("dense")

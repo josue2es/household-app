@@ -401,10 +401,11 @@ def tour_target(element, key: str):
 
 def section_title(text: str, count: int | None = None):
     """An uppercase title above a group of cards, with an optional count. Returns it."""
+    if count is None:
+        return ui.label(text).classes("hogar-section")
     with ui.element("div").classes("hogar-section") as title:
         ui.label(text)
-        if count is not None:
-            ui.label(str(count)).classes("font-medium normal-case")
+        ui.label(str(count)).classes("font-medium normal-case")
     return title
 
 
@@ -413,9 +414,11 @@ def pill(text: str, tone: str = "neutral", icon: str | None = None):
     A small rounded label. tone: neutral, info, success, warning or danger
     (colors in theme.css).
     """
+    if not icon:
+        ui.label(text).classes(f"pill pill-{tone}")
+        return
     with ui.element("span").classes(f"pill pill-{tone}"):
-        if icon:
-            ui.icon(icon, size="14px")
+        ui.icon(icon, size="14px")
         ui.label(text)
 
 
@@ -462,12 +465,15 @@ def photo_url(check_id: int, photo_path: str) -> str:
 
 def photo_view(url: str, classes: str = "w-full h-48 rounded-xl"):
     """A photo that opens full screen when tapped."""
-    with ui.dialog().props("maximized") as dialog:
-        with ui.element("div").classes("w-full h-full bg-black flex items-center justify-center").on(
-            "click", dialog.close
-        ):
-            ui.image(url).props("fit=contain").classes("w-full h-full")
-    ui.image(url).props("fit=cover").classes(f"{classes} cursor-pointer").on("click", dialog.open)
+    def open_fullscreen():
+        with ui.dialog(value=True).props("maximized") as dialog:
+            with ui.element("div").classes("w-full h-full bg-black flex items-center justify-center").on(
+                "click", dialog.close
+            ):
+                ui.image(url).props("fit=contain").classes("w-full h-full")
+        dialog.on("hide", dialog.delete)
+
+    ui.image(url).props("fit=cover").classes(f"{classes} cursor-pointer").on("click", open_fullscreen)
 
 
 def stars(rating: float, size: str = "sm"):
