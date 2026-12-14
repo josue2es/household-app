@@ -13,9 +13,15 @@ import logging
 import os
 import time
 
-import httpx
-
 from app.services.grocery_service import CATEGORIES
+
+
+def __getattr__(name: str):
+    if name == "httpx":
+        import httpx
+        globals()["httpx"] = httpx
+        return httpx
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # One log line per identification attempt (success or failure), tagged with
 # the attempt's reference code, so a problem reported from the UI can be
@@ -171,6 +177,8 @@ async def _identify(
 
 async def _generate(payload: dict, model: str, api_key: str, timeout: float = REQUEST_TIMEOUT) -> dict:
     """Send a generateContent request and return the JSON answer, or raise a VisionError."""
+    import httpx
+
     url = GEMINI_ENDPOINT.format(model=model)
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
 
@@ -265,7 +273,7 @@ async def guess_categories(names: list[str], ref: str = "-") -> dict[str, str]:
     return guesses
 
 
-def _http_error(response: httpx.Response, model: str) -> VisionError:
+def _http_error(response, model: str) -> VisionError:
     """Turn a non-200 Gemini response into a VisionError with its real reason."""
     status = response.status_code
     try:

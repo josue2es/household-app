@@ -10,9 +10,7 @@ APP_PORT in .env).
 import logging
 import os
 from datetime import datetime
-from pathlib import Path
 
-from dotenv import load_dotenv
 from fastapi.responses import FileResponse, Response
 from nicegui import ui, run, app as nicegui_app
 
@@ -175,11 +173,7 @@ async def task_photo(check_id: int):
 
 
 # ---------- Bootstrap ----------
-
-# Load settings from the .env file at the project root, if there is one.
-# Variables already set in the environment win over .env, so Docker's
-# settings (passed in by docker-compose.yml) are never overridden.
-load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+# (.env is already loaded when app.database is imported above.)
 
 # Print the app's own log messages (e.g. one line per photo identification,
 # with its reference code) to the console, journalctl or `docker compose logs`.

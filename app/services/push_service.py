@@ -28,10 +28,6 @@ import threading
 from datetime import datetime
 from urllib.parse import urlsplit
 
-from cryptography.hazmat.primitives import serialization
-from py_vapid import Vapid
-from py_vapid.utils import b64urlencode
-from pywebpush import WebPushException, webpush
 from sqlalchemy.orm import Session
 
 from app.database import DATA_DIR, get_db
@@ -43,17 +39,21 @@ KEY_FILE = DATA_DIR / "vapid_private.pem"
 REMINDER_STATE_KEY = "morning_reminder_day"
 TTL_SECONDS = 12 * 3600  # a phone that's off for longer doesn't get stale alerts
 
-_vapid: Vapid | None = None
+_vapid = None
 _key_lock = threading.Lock()
+# Loaded lazily on first send(); tests may monkeypatch this attribute directly.
+webpush = None
 
 
 # --- Keys ---
 
-def _keys() -> Vapid:
+def _keys():
     """The app's VAPID key pair, made and saved on first use."""
     global _vapid
     with _key_lock:
         if _vapid is None:
+            from py_vapid import Vapid
+
             if KEY_FILE.exists():
                 _vapid = Vapid.from_file(str(KEY_FILE))
             else:
@@ -67,6 +67,9 @@ def _keys() -> Vapid:
 
 def public_key() -> str:
     """The public key phones need to subscribe (base64url, uncompressed P-256 point)."""
+    from cryptography.hazmat.primitives import serialization
+    from py_vapid.utils import b64urlencode
+
     raw = _keys().public_key.public_bytes(serialization.Encoding.X962,
                                           serialization.PublicFormat.UncompressedPoint)
     return b64urlencode(raw)
@@ -142,11 +145,14 @@ def send(user_ids: list[int], title: str, body: str, url: str = "/", tag: str | 
         ]
     if not targets:
         return 0
+    from pywebpush import WebPushException, webpush as _default_webpush
+
+    push_fn = webpush or _default_webpush
     payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag}, ensure_ascii=False)
     sent, gone = 0, []
     for endpoint, info in targets:
         try:
-            webpush(info, payload, vapid_private_key=_keys(), vapid_claims={"sub": _contact()},
+            push_fn(info, payload, vapid_private_key=_keys(), vapid_claims={"sub": _contact()},
                     ttl=TTL_SECONDS, timeout=10)
             sent += 1
         except WebPushException as e:
