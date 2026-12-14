@@ -6,6 +6,7 @@ Key responsibilities:
   - Recording completions (with user attribution and timestamp).
   - Listing tasks that are still pending today.
 """
+import calendar
 from datetime import datetime, date, time, timedelta, timezone
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
@@ -19,6 +20,7 @@ LOCAL_TZ = timezone(timedelta(hours=-6))
 # Frequency types that target a specific date/day vs. flexible "any day this period" types.
 SPECIFIC_DATE_TYPES = {"once", "daily", "weekly", "specific_days", "monthly"}
 FLEXIBLE_TYPES = {"weekly_any", "monthly_any", "bimonthly_any", "every_x_days"}
+NO_VALUE_TYPES = {"daily", "weekly_any", "monthly_any", "bimonthly_any"}
 
 
 # --- Helpers ---
@@ -28,6 +30,21 @@ def _local_date_to_utc_bounds(d: date) -> tuple[datetime, datetime]:
     start = datetime.combine(d, time.min, tzinfo=LOCAL_TZ).astimezone(timezone.utc).replace(tzinfo=None)
     end = datetime.combine(d, time.max, tzinfo=LOCAL_TZ).astimezone(timezone.utc).replace(tzinfo=None)
     return start, end
+
+
+def _date_range_to_utc_bounds(start_d: date, end_d: date) -> tuple[datetime, datetime]:
+    """Convert an inclusive [start_d, end_d] local date range to UTC-naive bounds."""
+    return _local_date_to_utc_bounds(start_d)[0], _local_date_to_utc_bounds(end_d)[1]
+
+
+def _month_end(year: int, month: int) -> date:
+    return date(year, month, calendar.monthrange(year, month)[1])
+
+
+def _bimonthly_range(d: date) -> tuple[date, date]:
+    """Fixed two-month block containing `d`: Jan-Feb, Mar-Apr, ..., Nov-Dec."""
+    start_month = ((d.month - 1) // 2) * 2 + 1
+    return date(d.year, start_month, 1), _month_end(d.year, start_month + 1)
 
 
 def _today_bounds() -> tuple[datetime, datetime]:
@@ -44,95 +61,42 @@ def _period_bounds(ftype: str, today: date, config: dict | None = None) -> tuple
     completion hides the task for the rest of the period.
     """
     config = config or {}
-
-    if ftype in SPECIFIC_DATE_TYPES:
-        return _local_date_to_utc_bounds(today)
-
     if ftype == "weekly_any":
-        week_start = today - timedelta(days=today.weekday())  # Monday
-        week_end = week_start + timedelta(days=6)             # Sunday
-        start, _ = _local_date_to_utc_bounds(week_start)
-        _, end = _local_date_to_utc_bounds(week_end)
-        return start, end
-
+        start = today - timedelta(days=today.weekday())
+        return _date_range_to_utc_bounds(start, start + timedelta(days=6))
     if ftype == "monthly_any":
-        month_start = today.replace(day=1)
-        if today.month == 12:
-            month_end = date(today.year + 1, 1, 1) - timedelta(days=1)
-        else:
-            month_end = date(today.year, today.month + 1, 1) - timedelta(days=1)
-        start, _ = _local_date_to_utc_bounds(month_start)
-        _, end = _local_date_to_utc_bounds(month_end)
-        return start, end
-
+        return _date_range_to_utc_bounds(today.replace(day=1), _month_end(today.year, today.month))
     if ftype == "bimonthly_any":
-        # Fixed two-month blocks: Jan-Feb, Mar-Apr, May-Jun, Jul-Aug, Sep-Oct, Nov-Dec
-        block_start_month = ((today.month - 1) // 2) * 2 + 1
-        block_end_month = block_start_month + 1
-        period_start = date(today.year, block_start_month, 1)
-        if block_end_month == 12:
-            period_end = date(today.year, 12, 31)
-        else:
-            period_end = date(today.year, block_end_month + 1, 1) - timedelta(days=1)
-        start, _ = _local_date_to_utc_bounds(period_start)
-        _, end = _local_date_to_utc_bounds(period_end)
-        return start, end
-
+        return _date_range_to_utc_bounds(*_bimonthly_range(today))
     if ftype == "every_x_days":
-        # Task is hidden for X days after the last completion.
         # Window = [today - (X-1), today]: if any completion falls here, it's still done.
         x = max(config.get("days", 1), 1)
-        period_start = today - timedelta(days=x - 1)
-        start, _ = _local_date_to_utc_bounds(period_start)
-        _, end = _local_date_to_utc_bounds(today)
-        return start, end
-
-    # Fallback: treat as today-only
+        return _date_range_to_utc_bounds(today - timedelta(days=x - 1), today)
     return _local_date_to_utc_bounds(today)
 
 
 def _period_end_date(ftype: str, today: date, config: dict) -> date | None:
     """Last calendar day of the current period. Returns None for every_x_days (no fixed deadline)."""
     if ftype == "weekly_any":
-        return today + timedelta(days=6 - today.weekday())  # Sunday of current week
+        return today + timedelta(days=6 - today.weekday())
     if ftype == "monthly_any":
-        if today.month == 12:
-            return date(today.year + 1, 1, 1) - timedelta(days=1)
-        return date(today.year, today.month + 1, 1) - timedelta(days=1)
+        return _month_end(today.year, today.month)
     if ftype == "bimonthly_any":
-        block_start_month = ((today.month - 1) // 2) * 2 + 1
-        block_end_month = block_start_month + 1
-        if block_end_month == 12:
-            return date(today.year, 12, 31)
-        return date(today.year, block_end_month + 1, 1) - timedelta(days=1)
+        return _bimonthly_range(today)[1]
     return None
 
 
 def _prev_period_utc_bounds(ftype: str, today: date) -> tuple[datetime, datetime] | None:
     """UTC-naive bounds for the period immediately before the current one. None for every_x_days."""
     if ftype == "weekly_any":
-        week_start = today - timedelta(days=today.weekday())  # Monday of this week
-        prev_end = week_start - timedelta(days=1)             # Sunday of last week
-        prev_start = prev_end - timedelta(days=6)             # Monday of last week
-        s, _ = _local_date_to_utc_bounds(prev_start)
-        _, e = _local_date_to_utc_bounds(prev_end)
-        return s, e
+        prev_end = today - timedelta(days=today.weekday() + 1)
+        return _date_range_to_utc_bounds(prev_end - timedelta(days=6), prev_end)
     if ftype == "monthly_any":
-        first_of_month = today.replace(day=1)
-        prev_end = first_of_month - timedelta(days=1)
-        prev_start = prev_end.replace(day=1)
-        s, _ = _local_date_to_utc_bounds(prev_start)
-        _, e = _local_date_to_utc_bounds(prev_end)
-        return s, e
+        prev_end = today.replace(day=1) - timedelta(days=1)
+        return _date_range_to_utc_bounds(prev_end.replace(day=1), prev_end)
     if ftype == "bimonthly_any":
-        block_start_month = ((today.month - 1) // 2) * 2 + 1
-        block_start = date(today.year, block_start_month, 1)
-        prev_end = block_start - timedelta(days=1)
-        prev_block_start_month = ((prev_end.month - 1) // 2) * 2 + 1
-        prev_start = date(prev_end.year, prev_block_start_month, 1)
-        s, _ = _local_date_to_utc_bounds(prev_start)
-        _, e = _local_date_to_utc_bounds(prev_end)
-        return s, e
+        prev_end = _bimonthly_range(today)[0] - timedelta(days=1)
+        return _date_range_to_utc_bounds(*_bimonthly_range(prev_end))
     return None
 
 
@@ -545,6 +509,72 @@ def frequency_label(frequency_type: str, config: dict | None, detailed: bool = F
     except (KeyError, IndexError, ValueError, TypeError):
         pass  # incomplete config: the plain label will do
     return label
+
+
+def parse_frequency_value(ftype: str, fvalue: str) -> dict:
+    """
+    Convert a string frequency_value (from MCP or CSV import) into the JSON
+    config dict stored on Task. Raises ValueError with a descriptive message
+    if the type or value is invalid.
+    """
+    if ftype in NO_VALUE_TYPES:
+        return {}
+    if ftype == "every_x_days":
+        try:
+            days = int(fvalue)
+            if days < 1:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"every_x_days requires a positive integer for frequency_value, got '{fvalue}'.") from None
+        return {"days": days}
+    if ftype == "weekly":
+        try:
+            wd = int(fvalue)
+            if not 0 <= wd <= 6:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"weekly requires a weekday 0–6 (0=Mon, 6=Sun), got '{fvalue}'.") from None
+        return {"weekday": wd}
+    if ftype == "specific_days":
+        try:
+            parts = [int(p.strip()) for p in fvalue.split(",") if p.strip()]
+            if not parts or any(p < 0 or p > 6 for p in parts):
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"specific_days requires comma-separated weekdays 0–6, got '{fvalue}'.") from None
+        return {"weekdays": sorted(set(parts))}
+    if ftype == "monthly":
+        try:
+            day = int(fvalue)
+            if not 1 <= day <= 31:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"monthly requires a day of month 1–31, got '{fvalue}'.") from None
+        return {"day": day}
+    if ftype == "once":
+        try:
+            parsed = date.fromisoformat(fvalue)
+        except ValueError:
+            raise ValueError(f"once requires a date in YYYY-MM-DD format, got '{fvalue}'.") from None
+        return {"date": parsed.isoformat()}
+    raise ValueError(f"Unknown frequency_type '{ftype}'.")
+
+
+def frequency_config_to_value(ftype: str, config: dict) -> str:
+    """Inverse of parse_frequency_value: turn Task.frequency_config back into a CSV value string."""
+    if ftype in NO_VALUE_TYPES:
+        return ""
+    if ftype == "weekly":
+        return str(config.get("weekday", ""))
+    if ftype == "monthly":
+        return str(config.get("day", ""))
+    if ftype == "specific_days":
+        return ",".join(str(d) for d in config.get("weekdays", []))
+    if ftype == "once":
+        return config.get("date", "")
+    if ftype == "every_x_days":
+        return str(config.get("days", ""))
+    return ""
 
 
 def tasks_fingerprint(db: Session) -> tuple:

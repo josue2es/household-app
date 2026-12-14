@@ -17,7 +17,7 @@ from app import auth, theme
 from app.live import LiveView
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_LABELS
-from app.services.task_service import LOCAL_TZ
+from app.services.task_service import LOCAL_TZ, MONTH_SHORT as MONTH_NAMES, WEEKDAY_NAMES
 from app.services.check_service import (
     local_today,
     pending_review_count,
@@ -48,10 +48,6 @@ NAV_BY_ROLE = {
 
 # Largest photo the browser will upload (phone photos are usually 2-8 MB).
 MAX_PHOTO_BYTES = 15_000_000
-
-WEEKDAY_NAMES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
-MONTH_NAMES = ["ene", "feb", "mar", "abr", "may", "jun",
-               "jul", "ago", "sep", "oct", "nov", "dic"]
 
 
 @contextmanager
