@@ -1,8 +1,19 @@
 """
 Household App MCP Server.
 
-Exposes task and grocery tools so AI agents can read and update the
-app without going through the web UI.
+Exposes task, grocery and health tools so AI agents can read and update
+the app without going through the web UI.
+
+Who is calling:
+- With a person's own agent key (made on the Salud page or with the Admin
+  CLI, see app/services/agent_key_service.py), the agent acts as that
+  person, with that person's role: it can only do what they can do in the
+  app, and only it can read and write their health information.
+- With the household's shared key (MCP_API_KEY), or locally without a key,
+  it's the household's agent, as before: tasks and groceries, but no
+  health information.
+In SSE mode the key comes in each request's Authorization header; in stdio
+mode, from the MCP_USER_KEY environment variable.
 
 Run locally:
     uv run python -m app.mcp_server
@@ -18,16 +29,22 @@ from pathlib import Path
 # may not be on sys.path. This ensures `app.*` imports always resolve.
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import os
+import secrets
+from dataclasses import dataclass
 from datetime import timezone
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 
 from app.database import get_db
-from app.models import User, Task, TaskCheck
+from app.models import ROLE_ADMIN, ROLE_MANAGER, SOURCE_AGENT, User, Task, TaskCheck
+from app.services import health_service as hs
+from app.services.agent_key_service import user_for_key
 from app.services.task_service import (
     LOCAL_TZ,
     WEEKDAY_SHORT,
-    get_pending_tasks_today,
-    get_completed_tasks_for_today,
+    get_tasks_for_today,
+    task_scope,
+    _active_tasks,
     complete_task as svc_complete_task,
     remove_task as svc_remove_task,
     create_task as svc_create_task,
@@ -47,7 +64,19 @@ from app.services.grocery_service import (
     remove_from_active_list,
 )
 
-mcp = MCPServer("household-app")
+mcp = MCPServer(
+    "household-app",
+    instructions=(
+        "The household's app: chores (tasks), the shopping list, and each person's health "
+        "(treatments and ailments). The health tools work only with a person's own agent key, "
+        "and only on that person's information. When the person mentions a medicine they "
+        "started, changed or stopped, or something they feel or felt, keep their health "
+        "information up to date: read it with get_my_health first, so you update an entry "
+        "instead of adding it twice. The household can see each person's health information "
+        "unless an entry is private, or the person hides all of it: ask before sharing "
+        "something sensitive, and mark it private if they want."
+    ),
+)
 
 
 # ============================================================
@@ -64,6 +93,80 @@ def _resolve_user(user_name: str) -> tuple[int, str | None]:
         if not user:
             return 0, f"User '{user_name}' not found. Check the name and try again."
         return user.id, None
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who is calling: a person (their own agent key), or the household's agent (user_id None)."""
+    user_id: int | None = None
+    name: str | None = None
+    role: str | None = None
+
+    @property
+    def is_person(self) -> bool:
+        return self.user_id is not None
+
+    def as_user(self) -> dict:
+        return {"id": self.user_id, "name": self.name, "role": self.role}
+
+
+HOUSEHOLD = Caller()
+
+NEEDS_PERSONAL_KEY = (
+    "Health information needs this person's own agent key: make one in the app "
+    "(Salud → Conectar tu agente) and use it instead of the household's key."
+)
+
+
+def _bearer(ctx: Context | None) -> str | None:
+    """The key this call came with: the request's bearer token (SSE), or MCP_USER_KEY (stdio)."""
+    headers = None
+    if ctx is not None:
+        try:
+            headers = ctx.headers
+        except ValueError:  # called outside a request
+            headers = None
+    if headers is not None:
+        auth = headers.get("authorization") or headers.get("Authorization") or ""
+        return auth[7:].strip() if auth[:7].lower() == "bearer " else None
+    return os.getenv("MCP_USER_KEY") or None
+
+
+def _caller(ctx: Context | None) -> Caller:
+    with get_db() as db:
+        user = user_for_key(db, _bearer(ctx))
+        if user is None:
+            return HOUSEHOLD
+        return Caller(user.id, user.name, user.role)
+
+
+def _acting_user(caller: Caller, user_name: str) -> tuple[int, str, str | None]:
+    """
+    Who does the action: the caller themselves with a personal key (user_name
+    may be left empty, or must be theirs), or the named user for the
+    household's agent. Returns (user_id, name, error).
+    """
+    if caller.is_person:
+        if user_name and user_name.strip().lower() != caller.name.lower():
+            return 0, "", (f"This key belongs to {caller.name}: it can only act as {caller.name}, "
+                           f"not as {user_name}.")
+        return caller.user_id, caller.name, None
+    if not user_name:
+        return 0, "", "Say which user does it (user_name)."
+    user_id, err = _resolve_user(user_name)
+    return user_id, user_name, err
+
+
+def _can_manage_tasks(caller: Caller) -> str | None:
+    """None if the caller may create or delete tasks, otherwise why not."""
+    if caller.is_person and caller.role not in (ROLE_ADMIN, ROLE_MANAGER):
+        return f"Only admins and managers can create or delete tasks; {caller.name} can't."
+    return None
+
+
+def _task_scope(caller: Caller) -> tuple[int | None, bool]:
+    """The tasks this caller sees: a person's as in the app, the household's agent all of them."""
+    return task_scope(caller.as_user()) if caller.is_person else (None, False)
 
 
 def _parse_freq_config(ftype: str, fvalue: str) -> tuple[dict, str | None]:
@@ -107,9 +210,10 @@ def _format_freq(ftype: str, config: dict) -> str:
 # ============================================================
 
 @mcp.tool()
-def list_pending_tasks() -> list[dict]:
+def list_pending_tasks(ctx: Context | None = None) -> list[dict]:
     """
-    Return all tasks that are pending for today.
+    Return the tasks that are pending for today (with a person's key: the
+    ones they see in the app).
     Includes both scheduled tasks (specific day/date) and flexible tasks
     (weekly_any, monthly_any, bimonthly_any, every_x_days).
     Each item includes: id, name, description, frequency, frequency_type,
@@ -117,8 +221,9 @@ def list_pending_tasks() -> list[dict]:
     they can only be completed from the app, by taking a photo.
     """
     today = local_today()
+    for_user, only_assigned = _task_scope(_caller(ctx))
     with get_db() as db:
-        tasks = get_pending_tasks_today(db)
+        tasks, _ = get_tasks_for_today(db, for_user, today, load_user=False, only_assigned=only_assigned)
         photo_needed = {
             tid for (tid,) in db.query(TaskCheck.task_id).filter(
                 TaskCheck.day == today,
@@ -140,13 +245,15 @@ def list_pending_tasks() -> list[dict]:
 
 
 @mcp.tool()
-def list_completed_tasks() -> list[dict]:
+def list_completed_tasks(ctx: Context | None = None) -> list[dict]:
     """
-    Return all tasks that have been completed today (within their active period).
+    Return the tasks that have been completed today (within their active period;
+    with a person's key: the ones they see in the app).
     Each item includes: id, name, frequency, completed_by, completed_at (local time HH:MM).
     """
+    for_user, only_assigned = _task_scope(_caller(ctx))
     with get_db() as db:
-        pairs = get_completed_tasks_for_today(db)
+        _, pairs = get_tasks_for_today(db, for_user, load_user=True, only_assigned=only_assigned)
         result = []
         for task, log in pairs:
             local_time = log.completed_at.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ)
@@ -161,20 +268,24 @@ def list_completed_tasks() -> list[dict]:
 
 
 @mcp.tool()
-def complete_task(task_id: int, user_name: str) -> str:
+def complete_task(task_id: int, user_name: str = "", ctx: Context | None = None) -> str:
     """
     Mark a task as completed and record who did it.
 
     Args:
         task_id:   The id of the task to complete (use list_pending_tasks to find it).
         user_name: The name of the user completing the task (must exist in the app).
+                   With a person's own key, leave it empty: it's them.
     """
-    user_id, err = _resolve_user(user_name)
+    caller = _caller(ctx)
+    user_id, user_name, err = _acting_user(caller, user_name)
     if err:
         return err
 
+    for_user, only_assigned = _task_scope(caller)
     with get_db() as db:
-        task = db.query(Task).filter(Task.id == task_id, Task.is_active.is_(True)).first()
+        visible = _active_tasks(db, for_user, only_assigned=only_assigned)
+        task = visible.filter(Task.id == task_id).first()
         if not task:
             return f"Task with id {task_id} not found or is inactive."
         if task_needs_photo(db, task_id, local_today()):
@@ -190,6 +301,7 @@ def add_task(
     frequency_type: str,
     frequency_value: str = "",
     description: str = "",
+    ctx: Context | None = None,
 ) -> str:
     """
     Create a new household task.
@@ -207,6 +319,9 @@ def add_task(
                            every_x_days  → number of days, e.g. "14"
         description:     Optional description shown below the task name.
     """
+    refused = _can_manage_tasks(_caller(ctx))
+    if refused:
+        return refused
     config, err = _parse_freq_config(frequency_type, frequency_value)
     if err:
         return err
@@ -217,7 +332,7 @@ def add_task(
 
 
 @mcp.tool()
-def delete_task(task_id: int) -> str:
+def delete_task(task_id: int, ctx: Context | None = None) -> str:
     """
     Deactivate a task so it no longer appears on the dashboard.
     The task's completion history is preserved in the database.
@@ -225,6 +340,9 @@ def delete_task(task_id: int) -> str:
     Args:
         task_id: The id of the task to delete (use list_pending_tasks to find it).
     """
+    refused = _can_manage_tasks(_caller(ctx))
+    if refused:
+        return refused
     with get_db() as db:
         task = db.query(Task).filter(Task.id == task_id, Task.is_active.is_(True)).first()
         if not task:
@@ -262,7 +380,7 @@ def get_shopping_list() -> list[dict]:
 
 
 @mcp.tool()
-def add_to_shopping_list(item_name: str, user_name: str) -> str:
+def add_to_shopping_list(item_name: str, user_name: str = "", ctx: Context | None = None) -> str:
     """
     Add an item to the shopping list.
     If the item already exists in the catalog, it is added directly.
@@ -272,8 +390,9 @@ def add_to_shopping_list(item_name: str, user_name: str) -> str:
     Args:
         item_name: Name of the grocery item to add.
         user_name: Name of the user adding the item (must exist in the app).
+                   With a person's own key, leave it empty: it's them.
     """
-    user_id, err = _resolve_user(user_name)
+    user_id, user_name, err = _acting_user(_caller(ctx), user_name)
     if err:
         return err
 
@@ -311,15 +430,356 @@ def remove_from_shopping_list(entry_id: int) -> str:
 
 
 # ============================================================
+# Health tools (only with a person's own key, only on their information)
+# ============================================================
+
+def _person(ctx: Context | None) -> Caller | None:
+    caller = _caller(ctx)
+    return caller if caller.is_person else None
+
+
+def _changes(**fields) -> dict:
+    """The fields the agent gave (None = leave it as it is)."""
+    return {name: value for name, value in fields.items() if value is not None}
+
+
+@mcp.tool()
+def get_my_health(ctx: Context | None = None) -> dict:
+    """
+    Read this person's health information in the app: their treatments
+    (current, upcoming and finished) and their ailments, newest first.
+    Read it before adding something, to update an entry instead of adding
+    it twice.
+
+    Treatment fields: id, name, dose, schedule, reason, start_date, end_date
+    (YYYY-MM-DD or null), state (current, upcoming, finished), notes, private,
+    written_by (app or agent).
+    dose_times: the times of day of each dose ("08:00"), reminders: whether
+    the person gets a notification at each one.
+    Ailment fields: id, name, started_on, ended_on (null: still going),
+    current, severity (1 mild, 2 moderate, 3 strong, or null), notes,
+    private, written_by.
+    today_doses: today's doses, by time: treatment_id, name, dose, time (null
+    for an extra dose), taken, dose_id, taken_at (HH:MM).
+    hidden_from_household: true when the person hides all of it from the others.
+    """
+    person = _person(ctx)
+    if person is None:
+        return {"error": NEEDS_PERSONAL_KEY}
+    today = local_today()
+    with get_db() as db:
+        treatments, ailments = hs.own_health(db, person.user_id)
+        hidden = bool(db.get(User, person.user_id).health_private)
+        return {
+            "person": person.name,
+            "today": today.isoformat(),
+            "hidden_from_household": hidden,
+            "treatments": [hs.treatment_dict(t, today) for t in treatments],
+            "ailments": [hs.ailment_dict(a, today) for a in ailments],
+            "today_doses": [hs.dose_dict(d) for d in hs.doses_for_day(db, person.user_id, today)],
+        }
+
+
+def _run(ctx: Context | None, change) -> str:
+    """Do `change(db, person)` for the caller, turning a ValueError into its message."""
+    person = _person(ctx)
+    if person is None:
+        return NEEDS_PERSONAL_KEY
+    try:
+        with get_db() as db:
+            return change(db, person)
+    except ValueError as e:
+        return f"Not saved: {e}"
+
+
+@mcp.tool()
+def add_treatment(
+    name: str,
+    dose: str = "",
+    schedule: str = "",
+    reason: str = "",
+    start_date: str = "",
+    end_date: str = "",
+    notes: str = "",
+    private: bool = False,
+    dose_times: str = "",
+    reminders: bool = True,
+    ctx: Context | None = None,
+) -> str:
+    """
+    Add a treatment this person takes or will take (a medicine, therapy...).
+
+    Args:
+        name:       What it is, with its strength, e.g. "Amoxicilina 500 mg".
+        dose:       How much each time, e.g. "1 cápsula".
+        schedule:   How often and when, e.g. "Cada 8 horas, con comida".
+        reason:     What it's for, e.g. "Infección de garganta".
+        start_date: YYYY-MM-DD; empty if it's already going.
+        end_date:   YYYY-MM-DD when it ends; empty if there's no planned end.
+        notes:      Anything else worth knowing (who prescribed it, side effects...).
+        private:    True: only this person sees it in the app, not the household.
+        dose_times: The times of day of each dose, local time, e.g. "08:00, 16:00, 24:00"
+                    for every 8 hours. Empty when there are no fixed times (as needed).
+                    Ask the person when they take it rather than guessing.
+        reminders:  Notify the person at each dose time if it isn't marked taken yet.
+    Write in the person's language (the app is in Spanish).
+    """
+    def change(db, person):
+        t = hs.add_treatment(db, person.user_id, source=SOURCE_AGENT, name=name, dose=dose,
+                             schedule=schedule, reason=reason, start_date=start_date,
+                             end_date=end_date, notes=notes, private=private,
+                             dose_times=dose_times, reminders=reminders)
+        return f"✓ Treatment '{t.name}' added (id {t.id})."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def update_treatment(
+    treatment_id: int,
+    name: str | None = None,
+    dose: str | None = None,
+    schedule: str | None = None,
+    reason: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    notes: str | None = None,
+    private: bool | None = None,
+    dose_times: str | None = None,
+    reminders: bool | None = None,
+    ctx: Context | None = None,
+) -> str:
+    """
+    Change one of this person's treatments (e.g. a new dose). Only the
+    fields you give change; give a date as "" to clear it, dose_times as ""
+    to remove the fixed times.
+
+    Args:
+        treatment_id: The id from get_my_health.
+        (the other fields as in add_treatment)
+    """
+    def change(db, person):
+        t = hs.update_treatment(db, person.user_id, treatment_id, source=SOURCE_AGENT, **_changes(
+            name=name, dose=dose, schedule=schedule, reason=reason, start_date=start_date,
+            end_date=end_date, notes=notes, private=private, dose_times=dose_times,
+            reminders=reminders))
+        return f"✓ Treatment '{t.name}' updated."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def end_treatment(treatment_id: int, end_date: str = "", ctx: Context | None = None) -> str:
+    """
+    The person stopped or finished a treatment: mark it as ended. Its
+    history is kept.
+
+    Args:
+        treatment_id: The id from get_my_health.
+        end_date:     YYYY-MM-DD; empty for today.
+    """
+    def change(db, person):
+        t = hs.end_treatment(db, person.user_id, treatment_id, end_date, source=SOURCE_AGENT)
+        return f"✓ Treatment '{t.name}' ended on {t.end_date.isoformat()}."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def delete_treatment(treatment_id: int, ctx: Context | None = None) -> str:
+    """
+    Delete a treatment entered by mistake. To record that the person stopped
+    taking it, use end_treatment instead: that keeps the history.
+
+    Args:
+        treatment_id: The id from get_my_health.
+    """
+    def change(db, person):
+        hs.delete_treatment(db, person.user_id, treatment_id)
+        return f"✓ Treatment {treatment_id} deleted."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def log_dose(treatment_id: int, time: str = "", day: str = "", ctx: Context | None = None) -> str:
+    """
+    The person took a dose: mark it as taken (now). That also stops its reminder.
+
+    Args:
+        treatment_id: The id from get_my_health.
+        time:         Which dose time it was for, e.g. "08:00" (see today_doses in
+                      get_my_health). Empty for an extra dose, outside the dose times.
+        day:          YYYY-MM-DD, for a dose they forgot to mark earlier; empty for today.
+    """
+    def change(db, person):
+        log = hs.take_dose(db, person.user_id, treatment_id, time or None, day=day, source=SOURCE_AGENT)
+        which = f"the {log.slot} dose" if log.slot else "an extra dose"
+        return f"✓ Marked {which} as taken on {log.day.isoformat()} (dose_id {log.id})."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def undo_dose(dose_id: int, ctx: Context | None = None) -> str:
+    """
+    Undo a dose marked as taken by mistake.
+
+    Args:
+        dose_id: The dose_id from get_my_health's today_doses, or from log_dose.
+    """
+    def change(db, person):
+        hs.untake_dose(db, person.user_id, dose_id)
+        return f"✓ Dose {dose_id} unmarked."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def get_dose_history(treatment_id: int, days: int = 7, ctx: Context | None = None) -> dict:
+    """
+    How the person has been taking one treatment over the last `days` days
+    (1-90, today included): for each day it was current, the dose times taken
+    and missed, and the extra doses; plus the totals (taken of due). Today's
+    times that haven't come yet don't count as missed.
+
+    Args:
+        treatment_id: The id from get_my_health.
+        days:         How many days back, today included.
+    """
+    person = _person(ctx)
+    if person is None:
+        return {"error": NEEDS_PERSONAL_KEY}
+    try:
+        with get_db() as db:
+            return hs.dose_history(db, person.user_id, treatment_id, days)
+    except ValueError as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+def log_ailment(
+    name: str,
+    started_on: str = "",
+    ended_on: str = "",
+    severity: int = 0,
+    notes: str = "",
+    private: bool = False,
+    ctx: Context | None = None,
+) -> str:
+    """
+    Note something this person feels or had: a symptom, an illness, an injury.
+
+    Args:
+        name:       What it is, e.g. "Dolor de cabeza", "Gripe".
+        started_on: YYYY-MM-DD when it started; empty for today.
+        ended_on:   YYYY-MM-DD when it ended; empty if it's still going.
+        severity:   1 mild, 2 moderate, 3 strong; 0 if not said.
+        notes:      Details (what helped, what triggered it...).
+        private:    True: only this person sees it in the app, not the household.
+    Write in the person's language (the app is in Spanish).
+    """
+    def change(db, person):
+        a = hs.add_ailment(db, person.user_id, source=SOURCE_AGENT, name=name, started_on=started_on,
+                           ended_on=ended_on, severity=severity, notes=notes, private=private)
+        return f"✓ Ailment '{a.name}' noted (id {a.id})."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def update_ailment(
+    ailment_id: int,
+    name: str | None = None,
+    started_on: str | None = None,
+    ended_on: str | None = None,
+    severity: int | None = None,
+    notes: str | None = None,
+    private: bool | None = None,
+    ctx: Context | None = None,
+) -> str:
+    """
+    Change one of this person's ailments. Only the fields you give change;
+    give ended_on as "" to say it's still going, severity as 0 to clear it.
+
+    Args:
+        ailment_id: The id from get_my_health.
+        (the other fields as in log_ailment)
+    """
+    def change(db, person):
+        a = hs.update_ailment(db, person.user_id, ailment_id, source=SOURCE_AGENT, **_changes(
+            name=name, started_on=started_on, ended_on=ended_on, severity=severity, notes=notes,
+            private=private))
+        return f"✓ Ailment '{a.name}' updated."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def end_ailment(ailment_id: int, ended_on: str = "", ctx: Context | None = None) -> str:
+    """
+    The person is over it: mark the ailment as ended.
+
+    Args:
+        ailment_id: The id from get_my_health.
+        ended_on:   YYYY-MM-DD; empty for today.
+    """
+    def change(db, person):
+        a = hs.end_ailment(db, person.user_id, ailment_id, ended_on, source=SOURCE_AGENT)
+        return f"✓ Ailment '{a.name}' ended on {a.ended_on.isoformat()}."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def delete_ailment(ailment_id: int, ctx: Context | None = None) -> str:
+    """
+    Delete an ailment entered by mistake.
+
+    Args:
+        ailment_id: The id from get_my_health.
+    """
+    def change(db, person):
+        hs.delete_ailment(db, person.user_id, ailment_id)
+        return f"✓ Ailment {ailment_id} deleted."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def set_health_hidden(hidden: bool, ctx: Context | None = None) -> str:
+    """
+    Hide all of this person's health information from the rest of the
+    household (hidden=true), or share it again (false). Entries marked
+    private stay private either way. Only do this when the person asks.
+    """
+    def change(db, person):
+        hs.set_health_private(db, person.user_id, hidden)
+        return ("✓ Health information hidden: only you see it." if hidden
+                else "✓ Health information shared with the household again (except private entries).")
+    return _run(ctx, change)
+
+
+# ============================================================
+# Who may connect (SSE mode)
+# ============================================================
+
+def authorized(auth_header: str, api_key: str) -> bool:
+    """
+    Whether a request's Authorization header lets it in: the household's
+    shared key, or an active person's own key (each tool then sees whose it
+    is, see _caller). Without MCP_API_KEY, requests without a key are let in
+    too (the server then only answers localhost, see below).
+    """
+    if not auth_header:
+        return not api_key
+    # compare_digest takes the same time whether or not the
+    # token matches, so response timing can't leak it.
+    if api_key and secrets.compare_digest(auth_header.encode(), f"Bearer {api_key}".encode()):
+        return True
+    key = auth_header[7:].strip() if auth_header[:7].lower() == "bearer " else ""
+    with get_db() as db:
+        return user_for_key(db, key, touch=False) is not None
+
+
+# ============================================================
 # Entry point
 # ============================================================
 
 if __name__ == "__main__":
-    import os
     transport = os.getenv("MCP_TRANSPORT", "stdio")
 
     if transport == "sse":
-        import secrets
         import uvicorn
         from dotenv import load_dotenv
         from mcp.server.transport_security import TransportSecuritySettings
@@ -352,14 +812,11 @@ if __name__ == "__main__":
                 self.app = app
 
             async def __call__(self, scope, receive, send):
-                if api_key and scope["type"] == "http":
-                    auth = Headers(scope=scope).get("Authorization", "")
-                    # compare_digest takes the same time whether or not the
-                    # token matches, so response timing can't leak it.
-                    if not secrets.compare_digest(auth.encode(), f"Bearer {api_key}".encode()):
-                        await PlainTextResponse("Unauthorized", status_code=401)(scope, receive, send)
-                        return
+                if scope["type"] == "http" and not authorized(Headers(scope=scope).get("Authorization", ""), api_key):
+                    await PlainTextResponse("Unauthorized", status_code=401)(scope, receive, send)
+                    return
                 await self.app(scope, receive, send)
+
 
         # Get the raw Starlette app from MCPServer and wrap it with auth.
         # The SDK's DNS-rebinding protection only accepts requests addressed

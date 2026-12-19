@@ -9,12 +9,17 @@ menu → Novedades. (The dialog itself is in app/onboarding.py.)
 
 Write for the person using the app, in Spanish: what changed and where to
 find it, in one or two short sentences. Leave out fixes nobody would notice.
+
+Each person must only read about what THEIR role can do: set `roles`, and
+when the same change looks different from each side (one person assigns a
+task, the other receives it), give `text` as a dict of role → text, one
+for each role in `roles`.
 tests/test_news.py checks that ids go up and dates are valid.
 """
 from dataclasses import dataclass
 from datetime import date
 
-from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLES
+from app.models import ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, ROLES
 
 EVERYONE = tuple(ROLES)
 ADMINS_AND_MANAGERS = (ROLE_ADMIN, ROLE_MANAGER)
@@ -25,13 +30,29 @@ class Entry:
     id: int            # unique, one more than the entry below it
     day: date          # when it was released
     title: str
-    text: str
+    text: str | dict[str, str]  # one text for everyone, or role → its own text
     icon: str = "auto_awesome"  # a Material icon name (fonts.google.com/icons)
     roles: tuple[str, ...] = EVERYONE  # who sees it
     link: tuple[str, str] | None = None  # a button under it: (label, page), e.g. to try it
 
+    def text_for(self, role: str) -> str:
+        """What this role reads: its own text, if the entry has one per role."""
+        return self.text[role] if isinstance(self.text, dict) else self.text
+
 
 CHANGELOG: list[Entry] = [
+    Entry(12, date(2026, 12, 19), "Recordatorios de medicinas",
+          "En Salud, ponle a cada tratamiento las horas de sus tomas: la app te avisa a cada hora y "
+          "en «Tus tomas de hoy» marcas cada una al tomarla. Activa las notificaciones en tu menú.",
+          icon="alarm"),
+    Entry(11, date(2026, 12, 19), "Salud",
+          "Nueva pestaña «Salud»: anota tus tratamientos y dolencias, y mira lo que comparten los "
+          "demás. Tú decides qué ve la casa, y tu asistente de IA puede anotarlo por ti con una clave.",
+          icon="medical_services", link=("Ver cómo funciona", "/help?tour=salud")),
+    Entry(10, date(2026, 12, 19), "Cuentas para la familia",
+          "En Usuarios ya puedes crear cuentas de Familiar, para hijos y quienes viven en la casa: "
+          "ven las tareas que les asignes, las compras y Salud.",
+          icon="family_restroom", roles=(ROLE_ADMIN,)),
     Entry(9, date(2026, 12, 13), "Recorrido guiado por la app",
           "La app te enseña cómo se usa sobre las pantallas de verdad: ilumina cada botón y te "
           "explica para qué sirve. Hazlo completo o por partes desde tu menú → «Cómo usar la app».",
@@ -44,10 +65,16 @@ CHANGELOG: list[Entry] = [
           "La app sigue el modo claro u oscuro de tu teléfono. Para fijarlo, "
           "toca tu inicial → Tema.",
           icon="dark_mode"),
+    # Who gets which notification: app/services/push_service.py (admins get none)
     Entry(6, date(2026, 12, 8), "Notificaciones",
-          "La app puede avisarte aunque esté cerrada: fotos nuevas, evaluaciones y el "
-          "recordatorio de la mañana. Actívalas en tu menú → «Activar notificaciones».",
-          icon="notifications_active"),
+          {
+              ROLE_HOUSEKEEPER: "La app puede avisarte aunque esté cerrada: cuando califican tu "
+                                "trabajo y, cada mañana, cuántas tareas tienes. Actívalas en tu "
+                                "menú → «Activar notificaciones».",
+              ROLE_MANAGER: "La app puede avisarte aunque esté cerrada cuando llega una foto nueva "
+                            "para revisar. Actívalas en tu menú → «Activar notificaciones».",
+          },
+          icon="notifications_active", roles=(ROLE_HOUSEKEEPER, ROLE_MANAGER)),
     Entry(5, date(2026, 12, 8), "Compras más fáciles",
           "Agrega una nota a un producto (⋮), toca uno de «Lo de siempre», dicta con el 🎤 "
           "o comparte la lista por WhatsApp con «Compartir».",
@@ -64,8 +91,16 @@ CHANGELOG: list[Entry] = [
           "Esos días no hay fotos ni recordatorio.",
           icon="beach_access", roles=ADMINS_AND_MANAGERS),
     Entry(1, date(2026, 12, 8), "Tareas para una persona",
-          "Una tarea puede ser solo de una persona: aparece en su lista con la etiqueta "
-          "«Para ti».",
+          {
+              ROLE_ADMIN: "Al crear o editar una tarea, puedes asignarla a una persona: solo "
+                          "aparece en su lista, con la etiqueta «Para ti».",
+              ROLE_MANAGER: "Al crear o editar una tarea, puedes asignarla a una persona: solo "
+                            "aparece en su lista, con la etiqueta «Para ti».",
+              ROLE_HOUSEKEEPER: "Algunas tareas son solo para ti: aparecen en tu lista con la "
+                                "etiqueta «Para ti».",
+              ROLE_FAMILY: "Algunas tareas son solo para ti: aparecen en tu lista con la "
+                           "etiqueta «Para ti».",
+          },
           icon="person_pin"),
 ]
 

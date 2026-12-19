@@ -20,6 +20,8 @@ What is sent, and when:
   - a new proof photo -> managers ("Nueva foto para revisar")
   - a new or edited rating -> housekeepers ("Nueva evaluación")
   - every morning at PUSH_REMINDER_HOUR -> housekeepers, except on days off
+  - at each dose time of a treatment, if not taken yet -> its owner
+    (any role; a private treatment's name isn't shown on the lock screen)
 """
 import json
 import logging
@@ -230,3 +232,24 @@ def morning_reminder(now: datetime) -> bool:
             body = f"Hoy tienes {count} tarea{'s' if count != 1 else ''}. ¡Que tengas un buen día!"
             send([user_id], "Buenos días", body, "/tasks", tag="reminder")
     return True
+
+
+def dose_reminders(now: datetime) -> int:
+    """
+    Remind each person of the doses due now and not taken yet (see
+    health_service.due_reminders). Called every minute by the web app;
+    returns how many reminders it sent.
+    """
+    from app.services.health_service import due_reminders
+
+    with get_db() as db:
+        reminders = due_reminders(db, now)
+    for r in reminders:
+        if r.private:
+            # The notification shows on the lock screen: don't say which medicine
+            title, body = "Hora de tu medicina", f"Tienes una toma de las {r.time}. Toca para verla."
+        else:
+            title = f"Hora de tu medicina: {r.name}"
+            body = f"{r.dose + ' · ' if r.dose else ''}toma de las {r.time}. Márcala en Salud al tomarla."
+        send([r.user_id], title, body, "/health", tag=f"dose-{r.treatment_id}-{r.time}")
+    return len(reminders)

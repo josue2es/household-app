@@ -249,3 +249,58 @@ def test_csv_import_and_export_round_trip(monkeypatch, tmp_path, users):
         exported_tasks = list(csv.DictReader(f))
         assert len(exported_tasks) == 3
         assert {r["frequency_value"] for r in exported_tasks} == {"", "1,4", "60"}
+
+
+def test_agent_keys_cli(monkeypatch, capsys, users):
+    from app.models import AgentKey
+    from app.services.agent_key_service import user_for_key
+
+    # Rosa is the 3rd user by name (Ana, Marta, Rosa)
+    feed_inputs(monkeypatch, ["3", "Claude de Rosa"])
+    admin.create_agent_key()
+    out = capsys.readouterr().out
+    key = next(word for word in out.split() if word.startswith("hogar_"))
+    with get_db() as db:
+        assert user_for_key(db, key).name == "Rosa"
+        assert key not in db.query(AgentKey).one().key_hash  # only its hash is kept
+
+    admin.list_agent_keys()
+    out = capsys.readouterr().out
+    assert "Claude de Rosa" in out and key not in out
+
+    feed_inputs(monkeypatch, ["1"])
+    admin.revoke_agent_key()
+    assert "revoked" in capsys.readouterr().out
+    with get_db() as db:
+        assert user_for_key(db, key) is None
+
+
+def test_deleting_a_user_deletes_their_health_and_keys(monkeypatch, capsys, users):
+    from app.models import AgentKey, Ailment, Treatment
+    from app.services import health_service as hs
+    from app.services.agent_key_service import create_key
+
+    from app.models import DoseLog, DoseReminder
+    from factories import local_today
+
+    with get_db() as db:
+        metformina = hs.add_treatment(db, users[ROLE_HOUSEKEEPER], name="Metformina", dose_times="08:00").id
+        hs.take_dose(db, users[ROLE_HOUSEKEEPER], metformina, "08:00")
+        db.add(DoseReminder(treatment_id=metformina, day=local_today(), slot="08:00"))
+        hs.add_ailment(db, users[ROLE_HOUSEKEEPER], name="Gripe")
+        hs.add_treatment(db, users[ROLE_MANAGER], name="Vitamina D")
+        create_key(db, users[ROLE_HOUSEKEEPER], "Agente")
+
+    feed_inputs(monkeypatch, ["3", "Rosa"])
+    admin.delete_user()
+    with get_db() as db:
+        assert db.get(User, users[ROLE_HOUSEKEEPER]) is None
+        assert [t.name for t in db.query(Treatment)] == ["Vitamina D"]  # Marta's stays
+        assert db.query(Ailment).count() == 0 and db.query(AgentKey).count() == 0
+        assert db.query(DoseLog).count() == 0 and db.query(DoseReminder).count() == 0
+
+
+def test_the_cli_offers_the_family_role(monkeypatch):
+    from app.models import ROLE_FAMILY, ROLES
+    feed_inputs(monkeypatch, [str(ROLES.index(ROLE_FAMILY) + 1)])
+    assert admin.pick_role() == ROLE_FAMILY

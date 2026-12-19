@@ -2,7 +2,7 @@
 
 A mobile-first web app for managing household chores and the grocery shopping list. Designed to be used from a phone, either in the browser or [installed as an app](#installing-the-app-pwa) on the home screen.
 
-Three kinds of users share it: admins, a manager (supervisor) who reviews the housekeeper's work, and the housekeeper, who proves part of her work with photos every day. See [Roles](#roles).
+Four kinds of users share it: admins, a manager (supervisor) who reviews the housekeeper's work, the housekeeper, who proves part of her work with photos every day, and family members (children and others who live in the house). Each person also keeps track of their treatments and ailments on **Salud**, which their own AI agent can update. See [Roles](#roles).
 
 Built with Python, [NiceGUI](https://nicegui.io/), and SQLite. Deployed via Docker.
 
@@ -55,17 +55,20 @@ Every completion is recorded in the database with a timestamp and the user who d
 
 ### Roles
 
-Every user has one of three roles. It decides which tabs they see at the bottom and which pages they can open (any other page sends them back to their own start page).
+Every user has one of four roles. It decides which tabs they see at the bottom and which pages they can open (any other page sends them back to their own start page).
 
 | Role | Shown as | Tabs | Can |
 |---|---|---|---|
-| `admin` | Administrador | Tareas, Revisión, Compras, Usuarios | See everything the housekeeper and the manager do (on Revisión they can't rate, but can delete pending checks); create and manage manager and housekeeper accounts; add, edit, assign and delete tasks |
-| `manager` | Supervisor | Revisión, Tareas, Compras | Rate the housekeeper's photos, inspect 2 more tasks a day with their own photo, comment; add, edit, assign and delete tasks |
-| `housekeeper` | Ama de llaves | Tareas, Compras, Evaluaciones | Do the chores, prove 2 of them with a photo each day, read the manager's ratings and comments |
+| `admin` | Administrador | Tareas, Revisión, Compras, Salud, Usuarios | See everything the housekeeper and the manager do (on Revisión they can't rate, but can delete pending checks); create and manage manager, housekeeper and family accounts; add, edit, assign and delete tasks |
+| `manager` | Supervisor | Revisión, Tareas, Compras, Salud | Rate the housekeeper's photos, inspect 2 more tasks a day with their own photo, comment; add, edit, assign and delete tasks |
+| `housekeeper` | Ama de llaves | Tareas, Compras, Evaluaciones, Salud | Do the chores, prove 2 of them with a photo each day, read the manager's ratings and comments |
+| `family` | Familiar | Tareas, Compras, Salud | Do the tasks assigned to them (they don't see the unassigned ones, which are the housekeeper's chores, nor her photo tasks) |
+
+Everyone uses **Salud** and the shopping list.
 
 The Spanish names are in `ROLE_LABELS` in `app/models.py`.
 
-**Usuarios** (admins): create a manager or housekeeper account (name, role, color, password), and from each account's ⋮ menu change its password, switch it between Supervisor and Ama de llaves, or deactivate it. A deactivated user can't log in (and is logged out right away), but their history is kept; they can be activated again. Admin accounts are managed only with the [Admin CLI](#admin-cli), so nobody can lock the admins out from the web.
+**Usuarios** (admins): create a manager, housekeeper or family account (name, role, color, password), and from each account's ⋮ menu change its password, switch it to another of those roles, or deactivate it. A deactivated user can't log in (and is logged out right away), but their history is kept; they can be activated again. Admin accounts are managed only with the [Admin CLI](#admin-cli), so nobody can lock the admins out from the web.
 
 Users that existed before roles were added became admins automatically on the first start of this version.
 
@@ -94,6 +97,23 @@ If several housekeepers have accounts, they share the same daily checks and feed
 
 ---
 
+### Salud (Health)
+
+Each person keeps their **treatments** (a medicine with its dose, how often, what it's for, from and until when, and its dose times) and their **ailments** (what they felt, from and until when, how strong: leve, moderada, fuerte). Tap one to change it, end it (*Terminar hoy*, *Ya pasó*: it moves to the history) or delete it.
+
+**Doses.** A treatment can have **dose times** (*Horas de las tomas*: `08:00, 16:00, 24:00`; empty for a medicine taken as needed). Each day it's going, **Tus tomas de hoy** lists every dose time: tap its circle when you take it (↶ undoes it); a dose whose time has come shows *Pendiente*. *Anotar una toma* (in the treatment) logs an extra dose. With **Recordarme a esas horas** on, a [notification](#notifications) arrives at each time the dose isn't marked yet. Doses are only shown to their owner.
+
+**Who sees what.** The household sees everyone's entries, except:
+
+- an entry marked **Solo para mí** (private): only its owner sees it, admins included;
+- everything of a person who turns on **Ocultar mi información a los demás**.
+
+Only the owner can change their entries, in the app or through **their own agent** (below). The page follows changes made elsewhere, like the other pages. Entries the agent wrote carry an *Agente* label.
+
+**Your agent.** At the bottom of **Salud**, **Crear una clave** makes a personal key for the person's AI agent (shown once; only its hash is stored). With it, the agent connects to the [MCP server](#mcp-server-ai-agent-access) as that person: it reads and updates only their health information, and can only do what their role can do in the app. A key stops working when it's removed from that list, when it's revoked with the [Admin CLI](#agent-keys), or when its person is deactivated.
+
+Code: `app/pages/health_page.py`, `app/services/health_service.py`, `app/services/agent_key_service.py`.
+
 ### Notifications
 
 Hogar can alert phones even when the app is closed:
@@ -103,6 +123,7 @@ Hogar can alert phones even when the app is closed:
 | Managers | The housekeeper sends a proof photo | *Nueva foto para revisar — Rosa terminó «Sacar la basura»* |
 | Housekeepers | A check is rated (or a rating is edited) | *Nueva evaluación ★★★★☆ — «Sacar la basura»: comment* |
 | Housekeepers | Every morning at `PUSH_REMINDER_HOUR` (8 a.m.), except on days off | *Buenos días — Hoy tienes 6 tareas* |
+| Anyone | At each [dose time](#salud-health) of their treatments, if the dose isn't marked yet (checked every minute; skipped if more than 30 minutes late, e.g. the app was off) | *Hora de tu medicina: Losartán 50 mg — 1 tableta · toma de las 08:00*. For a private treatment, no name: *Hora de tu medicina — Tienes una toma de las 08:00* |
 
 Each person turns them on **on each phone**: avatar menu → **Activar notificaciones** (the phone asks for permission and a test notification arrives). Tap it again to turn them off on that phone. Tapping a notification opens the page it's about.
 
@@ -178,9 +199,10 @@ The app follows the phone's light/dark setting. To pin it, tap your avatar → *
 
 | Role | What it shows |
 |---|---|
-| Ama de llaves | Tareas (progress, completing a task, flexible tasks, completed ones), photo tasks, the week view, Compras, Evaluaciones, the avatar menu |
-| Supervisor | Revisión (days, rating photos, inspections), creating and organizing tasks, Compras, Estadísticas and Días libres |
-| Administrador | Organizing tasks, Revisión, Usuarios, Compras, Estadísticas and Días libres |
+| Ama de llaves | Tareas (progress, completing a task, flexible tasks, completed ones), photo tasks, the week view, Compras, Evaluaciones, Salud, the avatar menu |
+| Supervisor | Revisión (days, rating photos, inspections), creating and organizing tasks, Compras, Salud, Estadísticas and Días libres |
+| Administrador | Organizing tasks, Revisión, Usuarios, Compras, Salud, Estadísticas and Días libres |
+| Familiar | Tareas, the week view, Compras, Salud, the avatar menu |
 
 It starts by itself the first time a person opens the app (**Ahora no** skips it). Afterwards, avatar menu → **Cómo usar la app** (`/help`) has the whole tour and each part on its own (*La lista de compras*, *La semana*…). When an element isn't on the page that day (no photo tasks, an empty list), the step explains what would be there, or is skipped. ✕ or Escape leaves the tour.
 
@@ -415,6 +437,7 @@ Neither touches your real `data/` folder.
 | `BACKUP_HOUR` | `3` | Local hour (0–23) of the nightly backup. |
 | `PUSH_CONTACT` | `mailto:hogar@example.com` | Your email (`mailto:you@example.com`), sent with each [notification](#notifications) so the push services can contact you about problems. |
 | `PUSH_REMINDER_HOUR` | `8` | Local hour (0–23) of the housekeeper's morning reminder. |
+| `MCP_USER_KEY` | *(none)* | stdio mode only: a person's own agent key (made on **Salud** or with the Admin CLI), so the agent the MCP client launches acts as that person. Unset: the household's agent. SSE mode reads each request's `Authorization` header instead. |
 | `MCP_PORT` | `8081` | Port of the [MCP server](#mcp-server-ai-agent-access) in SSE mode when run without Docker (the `household-app-mcp` systemd service). Must differ from `APP_PORT`. Docker ignores it: the host port (8091) is set in `docker-compose.yml`. |
 
 Set them in a `.env` file at the project root (copy `.env.example` to start). Both ways of running the app read it: Docker Compose passes the values into the container, and a local run loads the file at startup. A variable already set in your shell takes priority over `.env`.
@@ -479,7 +502,16 @@ docker compose logs household-app | grep 4c2513    # Docker
 
 ## MCP Server (AI agent access)
 
-Besides the web UI, the app runs a second server that exposes tasks and the shopping list as [MCP](https://modelcontextprotocol.io/) tools, so an AI agent (Claude Desktop, Claude Code, etc.) can read and manage them without opening the browser. Source: `app/mcp_server.py`.
+Besides the web UI, the app runs a second server that exposes tasks, the shopping list and each person's health information as [MCP](https://modelcontextprotocol.io/) tools, so an AI agent (Claude Desktop, Claude Code, etc.) can read and manage them without opening the browser. Source: `app/mcp_server.py`.
+
+### Two kinds of keys
+
+| Key | Made with | Who the agent is | Can |
+|---|---|---|---|
+| The household's shared key | `MCP_API_KEY` in `.env` | The household | Tasks and groceries, as anyone (it names the `user_name` who does each thing). No health information |
+| A person's own key (`hogar_…`) | **Salud** → *Crear una clave*, or the [Admin CLI](#agent-keys) | That person | What their role can do in the app: housekeepers and family members can't create or delete tasks, and see the tasks they see in the app. It acts only as that person (`user_name` can be left out). It reads and updates **only that person's** health information |
+
+The agent sends either one as `Authorization: Bearer <key>` (SSE mode). In stdio mode, put a personal key in the `MCP_USER_KEY` environment variable of the server's process (in the client's JSON config, under `"env"`); without it, the agent is the household.
 
 It supports two transport modes, controlled by the `MCP_TRANSPORT` env var:
 
@@ -507,19 +539,37 @@ In `stdio` mode, `--directory` makes uv switch to the project folder before runn
 |---|---|
 | `list_pending_tasks` | Tasks due today (scheduled + flexible); `requires_photo` marks today's [photo tasks](#daily-photo-checks) |
 | `list_completed_tasks` | Tasks completed today, with who and when |
-| `complete_task(task_id, user_name)` | Mark a task done (refused for photo tasks: those need a photo from the app) |
-| `add_task(name, frequency_type, frequency_value, description)` | Create a task (same frequency types as the Admin CLI) |
-| `delete_task(task_id)` | Soft-deactivate a task |
+| `complete_task(task_id, user_name)` | Mark a task done (refused for photo tasks: those need a photo from the app). With a personal key, `user_name` can be left out |
+| `add_task(name, frequency_type, frequency_value, description)` | Create a task (same frequency types as the Admin CLI). Not with a housekeeper's or family member's key |
+| `delete_task(task_id)` | Soft-deactivate a task. Not with a housekeeper's or family member's key |
 | `get_shopping_list` | Items currently pending on the shopping list |
 | `add_to_shopping_list(item_name, user_name)` | Add an item (new items default to category "Otros") |
 | `mark_item_purchased(entry_id)` | Mark an item as bought |
 | `remove_from_shopping_list(entry_id)` | Remove an item without marking it purchased |
 
+Health tools (a person's own key only, on their own information):
+
+| Tool | Purpose |
+|---|---|
+| `get_my_health` | The person's treatments and ailments, with their ids, and whether they hide them from the household |
+| `add_treatment(name, dose, schedule, reason, start_date, end_date, notes, private)` | A new treatment; dates as `YYYY-MM-DD` |
+| `update_treatment(treatment_id, …)` | Change the fields given (a date given as `""` is cleared) |
+| `end_treatment(treatment_id, end_date)` | It's over (today by default); it stays in the history |
+| `delete_treatment(treatment_id)` | Remove one entered by mistake |
+| `log_ailment(name, started_on, ended_on, severity, notes, private)` | Note an ailment; `severity` 1 mild, 2 moderate, 3 strong (0: not said) |
+| `update_ailment(ailment_id, …)` / `end_ailment(ailment_id, ended_on)` / `delete_ailment(ailment_id)` | The same for ailments |
+| `set_health_hidden(hidden)` | Hide all of it from the household, or share it again |
+| `log_dose(treatment_id, time, day)` | The person took a dose: the one of `time` (`"08:00"`), or an extra one when empty; `day` for one forgotten earlier |
+| `undo_dose(dose_id)` | Unmark a dose marked by mistake |
+| `get_dose_history(treatment_id, days)` | For each day it was going: dose times taken and missed, extra doses; and the totals |
+
+`add_treatment` and `update_treatment` also take `dose_times` (`"08:00, 20:00"`) and `reminders`; `get_my_health` includes `today_doses`.
+
 ### Enabling it on a VPS
 
-1. Set `MCP_API_KEY` in `.env` (see [Configuration](#configuration)).
+1. Set `MCP_API_KEY` in `.env` (see [Configuration](#configuration)). It's needed to reach the server from another machine, even if every agent uses a personal key: without it the server only answers `localhost`.
 2. `docker compose up -d --build` — this starts the SSE server on container port 8081, published as host port **8091**.
-3. Configure your MCP client with the SSE URL `http://<vps-host>:8091/sse` and the token as the `Authorization: Bearer` header.
+3. Configure your MCP client with the SSE URL `http://<vps-host>:8091/sse` and a key (the shared one, or the person's own) as the `Authorization: Bearer` header.
 
 That URL is plain HTTP, so the token travels unencrypted. On a server reachable from the internet, serve it over HTTPS instead: see [HTTPS with Caddy](#https-with-caddy-and-cloudflare).
 
@@ -551,6 +601,7 @@ uv run python -m app.admin --update  # update mode: existing records are overwri
 4. Import grocery items from CSV
 5. Import tasks from CSV
 6. Export current data to CSV
+7. Manage agent keys (MCP)
 ```
 
 ### User management
@@ -561,7 +612,7 @@ There is no sign-up page. Create the first admin through the CLI; after that, ad
 1. Manage users → 2. Create new user
 ```
 
-You will be prompted for a name, a role (`admin`, `manager` or `housekeeper` — see [Roles](#roles)), an avatar color, and a password (minimum 6 characters and maximum 72 bytes — accented letters like ñ count as 2 — entered twice for confirmation).
+You will be prompted for a name, a role (`admin`, `manager`, `housekeeper` or `family` — see [Roles](#roles)), an avatar color, and a password (minimum 6 characters and maximum 72 bytes — accented letters like ñ count as 2 — entered twice for confirmation).
 
 #### User submenu options
 
@@ -571,7 +622,21 @@ You will be prompted for a name, a role (`admin`, `manager` or `housekeeper` —
 | Create new user | Prompts for name, role, avatar color, and password |
 | Change user password | Pick a user and set a new password |
 | Edit user | Change name, avatar color and/or role |
-| Delete user | Permanently deletes the user (completion history becomes orphaned) |
+| Delete user | Permanently deletes the user, with their health information and agent keys (completion history becomes orphaned). To keep everything, deactivate them from **Usuarios** instead |
+
+### Agent keys
+
+```
+7. Manage agent keys (MCP)
+```
+
+| Option | Description |
+|---|---|
+| List agent keys | Every key in use: whose it is, its name, its first characters, when it was made and last used |
+| Create a key for a user | Pick a user and name the key; it's printed once (copy it then) |
+| Revoke a key | It stops working right away |
+
+People can also make and remove their own keys on **Salud** (see [Salud](#salud-health)).
 
 ### Grocery management
 

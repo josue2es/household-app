@@ -17,8 +17,19 @@ def wait_for_step(page: Page, title: str):
 
 
 def tap_lit_element(page: Page):
-    """Tap the middle of the lit element, like a person would."""
-    box = page.locator(".hogar-tour__hole").bounding_box()
+    """
+    Tap the middle of the lit element, like a person would: once it's in
+    place. The light moves to it in 0.3 s (theme.css), and the bubble can
+    show before it gets there, so wait until it stops moving.
+    """
+    hole = page.locator(".hogar-tour__hole")
+    box, previous = None, None
+    for _ in range(50):  # at most 5 s
+        box = hole.bounding_box()
+        if box and box["width"] > 0 and box == previous:
+            break
+        previous = box
+        page.wait_for_timeout(100)
     page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
 
@@ -95,7 +106,7 @@ def test_the_housekeepers_tour_goes_through_her_pages(open_app, base_url):
     for key in ["progress", "task-check", "photo-task", "flexible-tasks", "week-toggle",
                 "grocery-add", "grocery-check", "grocery-share", "account-menu"]:
         assert lit.get(key), f"the tour didn't find {key!r}"
-    assert page.url.endswith("/feedback")  # her last tab
+    assert page.url.endswith("/health")  # her last tab
 
     # Nothing changed on the way: the list still has its 4 items
     open_page(page, base_url + "/groceries")
@@ -119,6 +130,17 @@ def test_the_admins_tour_includes_the_accounts(open_app, base_url):
     titles = walk(page)
     assert "Crea una cuenta" in titles and "Borrar una revisión" in titles
     assert found(page).get("users-options")
+
+
+def test_a_family_members_tour_goes_through_their_pages(open_app, base_url):
+    page = open_app("Leo")
+    start_from_help(page, base_url)
+    titles = walk(page)
+    assert titles[0] == "¡Hola, Leo!" and titles[-1] == "¡Listo!"
+    assert "Tu agente" in titles and "Califica las fotos" not in titles
+    lit = found(page)
+    for key in ["progress", "task-check", "grocery-add", "health-mine", "health-hide", "health-agent"]:
+        assert lit.get(key), f"the tour didn't find {key!r}"
 
 
 def test_tapping_the_lit_element_goes_on(open_app, base_url):

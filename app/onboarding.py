@@ -69,7 +69,7 @@ def open_news(user: dict) -> None:
                             if entry.id > seen:
                                 pill("Nuevo", "info")
                         ui.label(_short_date(entry.day)).classes("text-xs text-muted")
-                        ui.label(entry.text).classes("text-sm mt-1")
+                        ui.label(entry.text_for(user.get("role"))).classes("text-sm mt-1")
                         if entry.link:
                             label, url = entry.link
                             ui.button(label, icon="arrow_forward",

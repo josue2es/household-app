@@ -29,8 +29,16 @@ def test_dates_are_newest_first_and_not_in_the_future():
 
 def test_every_entry_has_text_and_known_roles():
     for entry in CHANGELOG:
-        assert entry.title.strip() and entry.text.strip() and entry.icon.strip()
+        assert entry.title.strip() and entry.icon.strip()
         assert entry.roles and set(entry.roles) <= set(ROLES), entry.title
+        for role in entry.roles:
+            assert entry.text_for(role).strip(), (entry.title, role)
+
+
+def test_a_text_per_role_covers_exactly_the_roles_that_see_it():
+    for entry in CHANGELOG:
+        if isinstance(entry.text, dict):
+            assert set(entry.text) == set(entry.roles), entry.title
 
 
 def test_links_go_to_a_page_of_the_app():
@@ -56,6 +64,14 @@ def test_entries_are_filtered_by_role(monkeypatch):
     assert [e.id for e in changelog.unseen(ROLE_HOUSEKEEPER, 2)] == [3]
     assert changelog.unseen(ROLE_MANAGER, 3) == []
     assert [e.id for e in changelog.unseen(ROLE_MANAGER, None)] == [3, 1]
+
+
+def test_each_role_reads_its_own_text():
+    entry = Entry(1, date(2026, 12, 1), "Doble", {ROLE_ADMIN: "Asígnala", ROLE_HOUSEKEEPER: "Es tuya"},
+                  roles=(ROLE_ADMIN, ROLE_HOUSEKEEPER))
+    assert entry.text_for(ROLE_ADMIN) == "Asígnala"
+    assert entry.text_for(ROLE_HOUSEKEEPER) == "Es tuya"
+    assert Entry(2, date(2026, 12, 1), "Simple", "Igual").text_for(ROLE_MANAGER) == "Igual"
 
 
 def test_an_empty_changelog_has_nothing_new(monkeypatch):

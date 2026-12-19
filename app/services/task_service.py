@@ -11,7 +11,7 @@ from datetime import datetime, date, time, timedelta, timezone
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import Task, TaskLog
+from app.models import ROLE_FAMILY, ROLE_HOUSEKEEPER, Task, TaskLog
 
 # Local timezone used both here (for determining "today") and in the UI (for display).
 # All DB timestamps are stored as UTC-naive; we convert boundaries before comparing.
@@ -235,15 +235,34 @@ def is_task_due_today(task: Task, today: date | None = None) -> bool:
 
 # --- Queries the UI will call ---
 
-def _active_tasks(db: Session, for_user_id: int | None = None):
+def _active_tasks(db: Session, for_user_id: int | None = None, *, only_assigned: bool = False):
     """
     Active tasks; with `for_user_id`, only those that person should do:
-    unassigned ones (anyone's) and those assigned to them.
+    unassigned ones (anyone's) and those assigned to them. With
+    `only_assigned`, just those assigned to them (family members: the
+    unassigned ones are the housekeeper's chores).
     """
     q = db.query(Task).filter(Task.is_active.is_(True))
     if for_user_id is not None:
-        q = q.filter(or_(Task.assigned_to_user_id.is_(None), Task.assigned_to_user_id == for_user_id))
+        if only_assigned:
+            q = q.filter(Task.assigned_to_user_id == for_user_id)
+        else:
+            q = q.filter(or_(Task.assigned_to_user_id.is_(None), Task.assigned_to_user_id == for_user_id))
     return q
+
+
+def task_scope(user: dict) -> tuple[int | None, bool]:
+    """
+    Which tasks this person's Tareas page shows, as (for_user_id, only_assigned)
+    for _active_tasks: admins and managers see all of them; the housekeeper
+    hers and the unassigned ones; a family member only theirs.
+    """
+    role = user.get("role")
+    if role == ROLE_HOUSEKEEPER:
+        return user["id"], False
+    if role == ROLE_FAMILY:
+        return user["id"], True
+    return None, False
 
 
 def _latest_completions_in_period(
@@ -289,6 +308,7 @@ def get_tasks_for_today(
     candidates: list[Task] | None = None,
     load_assignee: bool = False,
     load_user: bool = True,
+    only_assigned: bool = False,
 ) -> tuple[list[Task], list[tuple[Task, TaskLog]]]:
     """
     Split today's due tasks into (pending, completed) in two queries total.
@@ -296,7 +316,7 @@ def get_tasks_for_today(
     """
     today = today or datetime.now(LOCAL_TZ).date()
     if candidates is None:
-        q = _active_tasks(db, for_user_id)
+        q = _active_tasks(db, for_user_id, only_assigned=only_assigned)
         if load_assignee:
             q = q.options(joinedload(Task.assigned_to))
         candidates = q.all()
@@ -448,9 +468,10 @@ def update_task(
     return task
 
 
-def tasks_due_on(db: Session, day: date, for_user_id: int | None = None) -> list[Task]:
+def tasks_due_on(db: Session, day: date, for_user_id: int | None = None, *,
+                 only_assigned: bool = False) -> list[Task]:
     """Fixed-day tasks due on `day`, by name (the weekly view). See _active_tasks for `for_user_id`."""
-    due = [t for t in _active_tasks(db, for_user_id)
+    due = [t for t in _active_tasks(db, for_user_id, only_assigned=only_assigned)
            if t.frequency_type in SPECIFIC_DATE_TYPES and is_task_due_today(t, day)]
     return sorted(due, key=lambda t: t.name.lower())
 

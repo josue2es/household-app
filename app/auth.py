@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 
 from nicegui import app
 from app.database import get_db
-from app.models import User, ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER
+from app.models import User, ROLE_ADMIN, ROLE_FAMILY, ROLE_MANAGER, ROLE_HOUSEKEEPER
 
 log = logging.getLogger("household.auth")
 
@@ -34,6 +34,7 @@ HOME_PAGES = {
     ROLE_ADMIN: "/tasks",
     ROLE_MANAGER: "/review",
     ROLE_HOUSEKEEPER: "/tasks",
+    ROLE_FAMILY: "/tasks",
 }
 
 

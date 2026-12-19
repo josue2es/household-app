@@ -1,5 +1,5 @@
 """
-Users page — the admin creates and manages manager and housekeeper accounts.
+Users page — the admin creates and manages manager, housekeeper and family accounts.
 
 Admin accounts are listed but managed with the Admin CLI only
 (see user_service.py).
@@ -7,7 +7,7 @@ Admin accounts are listed but managed with the Admin CLI only
 from nicegui import ui
 
 from app.database import get_db
-from app.models import ROLE_ADMIN, ROLE_LABELS
+from app.models import ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_LABELS
 from app.ui_helpers import mobile_layout, require_role, show_error, show_success, tour_target
 from app.services.user_service import (
     MANAGED_ROLES,
@@ -67,21 +67,22 @@ def _render_user_card(user_id, name, role, color, is_active, refresh_fn):
                 ui.label("Desde el CLI").classes("text-xs text-gray-400")
                 return
 
-            other_role = next(r for r in MANAGED_ROLES if r != role)
+            other_roles = [r for r in MANAGED_ROLES if r != role]
             with tour_target(ui.button(icon="more_vert").props("flat round dense color=grey"), "users-options"):
                 with ui.menu():
                     ui.menu_item(
                         "Cambiar contraseña",
                         on_click=lambda: _password_dialog(user_id, name),
                     ).props("dense")
-                    ui.menu_item(
-                        f"Cambiar a {ROLE_LABELS[other_role]}",
-                        on_click=lambda: _apply(
-                            lambda db: set_role(db, user_id, other_role),
-                            f"{name} ahora es {ROLE_LABELS[other_role]}",
-                            refresh_fn,
-                        ),
-                    ).props("dense")
+                    for other_role in other_roles:
+                        ui.menu_item(
+                            f"Cambiar a {ROLE_LABELS[other_role]}",
+                            on_click=lambda r=other_role: _apply(
+                                lambda db: set_role(db, user_id, r),
+                                f"{name} ahora es {ROLE_LABELS[r]}",
+                                refresh_fn,
+                            ),
+                        ).props("dense")
                     if is_active:
                         ui.menu_item(
                             "Desactivar (no podrá entrar)",
@@ -158,7 +159,7 @@ def _new_user_dialog(refresh_fn):
         ui.label("Nuevo usuario").classes("text-base font-semibold")
         name_input = ui.input("Nombre").classes("w-full").props("outlined")
         role_select = (
-            ui.select({r: ROLE_LABELS[r] for r in MANAGED_ROLES}, value=MANAGED_ROLES[-1], label="Rol")
+            ui.select({r: ROLE_LABELS[r] for r in MANAGED_ROLES}, value=ROLE_HOUSEKEEPER, label="Rol")
             .classes("w-full")
             .props("outlined")
         )

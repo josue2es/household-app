@@ -1,0 +1,550 @@
+"""
+Salud — each person's treatments and ailments, and what the others share.
+
+Your doses of the day come first, to tick off as you take them; then your
+own entries, to add, change, end or delete; then those of
+the rest of the household that you may see (see health_service for who sees
+what). Each person's AI agent can keep their entries up to date through the
+MCP server, with a key made at the bottom of this page.
+"""
+from datetime import date, datetime
+
+from nicegui import ui
+
+from app.database import get_db
+from app.live import LiveView
+from app.models import SOURCE_AGENT
+from app.services import health_service as hs
+from app.services.agent_key_service import create_key, list_keys, revoke_key
+from app.services.check_service import local_today
+from app.services.task_service import LOCAL_TZ
+from app.ui_helpers import (
+    check_circle_button, confirm_dialog, empty_state, format_day, local_time, mobile_layout, pill,
+    require_role, section_title, show_error, show_success, tour_target,
+)
+
+# How many finished entries each history shows
+HISTORY_LIMIT = 20
+
+
+def render(user: dict):
+    with mobile_layout("Salud", active_tab="health", user=user):
+        @ui.refreshable
+        def content():
+            _build_page(user, refresh)
+
+        def refresh():
+            live.refresh()
+
+        def fingerprint():
+            with get_db() as db:
+                return hs.health_fingerprint(db), _keys_fingerprint(db, user["id"])
+
+        content()
+        # Changes made by the person's agent (or on another phone) show up on their own
+        live = LiveView(fingerprint, content.refresh)
+
+
+def _keys_fingerprint(db, user_id: int) -> tuple:
+    return tuple(k.id for k in list_keys(db, user_id))
+
+
+# ---------- Reading what the page shows (plain data: the session closes) ----------
+
+def _treatment_row(t, today: date) -> dict:
+    return {
+        "id": t.id, "name": t.name, "dose": t.dose, "schedule": t.schedule, "reason": t.reason,
+        "start_date": t.start_date, "end_date": t.end_date, "notes": t.notes, "private": t.private,
+        "by_agent": t.source == SOURCE_AGENT, "state": hs.treatment_state(t, today),
+        "dose_times": list(t.dose_times or []), "reminders": t.reminders,
+    }
+
+
+def _ailment_row(a, today: date) -> dict:
+    return {
+        "id": a.id, "name": a.name, "started_on": a.started_on, "ended_on": a.ended_on,
+        "severity": a.severity, "notes": a.notes, "private": a.private,
+        "by_agent": a.source == SOURCE_AGENT, "current": hs.ailment_is_current(a, today),
+    }
+
+
+def _load(user_id: int) -> tuple[list[dict], list[dict], list[hs.DoseSlot]]:
+    today = local_today()
+    with get_db() as db:
+        people = [
+            {
+                "id": p.user_id, "name": p.name, "color": p.avatar_color, "is_me": p.is_me,
+                "hides_all": p.hides_all,
+                "treatments": [_treatment_row(t, today) for t in p.treatments],
+                "ailments": [_ailment_row(a, today) for a in p.ailments],
+            }
+            for p in hs.household_health(db, user_id)
+        ]
+        keys = [{"id": k.id, "label": k.label, "hint": k.hint, "last_used_at": k.last_used_at}
+                for k in list_keys(db, user_id)]
+        doses = hs.doses_for_day(db, user_id, today)  # plain dataclasses: safe after the session
+    return people, keys, doses
+
+
+# ---------- The page ----------
+
+def _build_page(user: dict, refresh):
+    people, keys, doses = _load(user["id"])
+    me = next(p for p in people if p["is_me"])
+    others = [p for p in people if not p["is_me"]]
+
+    # --- Yours ---
+    current_t = [t for t in me["treatments"] if t["state"] != hs.FINISHED]
+    current_a = [a for a in me["ailments"] if a["current"]]
+
+    with tour_target(ui.column().classes("w-full gap-3"), "health-mine"):
+        if doses:
+            _render_doses(doses, refresh)
+
+        section_title("Tus tratamientos", len(current_t))
+        if current_t:
+            with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+                for t in current_t:
+                    _render_treatment(t, refresh, editable=True)
+        tour_target(ui.button("Agregar tratamiento", icon="add",
+                              on_click=lambda: _treatment_dialog(None, refresh)).props(
+            "outline color=primary no-caps"
+        ).classes("w-full"), "health-add-treatment")
+
+        section_title("Tus dolencias", len(current_a))
+        if current_a:
+            with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+                for a in current_a:
+                    _render_ailment(a, refresh, editable=True)
+        tour_target(ui.button("Anotar una dolencia", icon="add",
+                              on_click=lambda: _ailment_dialog(None, refresh)).props(
+            "outline color=primary no-caps"
+        ).classes("w-full"), "health-add-ailment")
+
+        _render_history(me, refresh, editable=True)
+
+    # Who sees yours
+    with tour_target(ui.card().classes("w-full p-3"), "health-hide"):
+        with ui.row().classes("w-full items-center gap-3 no-wrap"):
+            ui.icon("visibility_off" if me["hides_all"] else "visibility", size="24px").classes("text-muted")
+            with ui.column().classes("gap-0 flex-1 min-w-0"):
+                ui.label("Ocultar mi información a los demás").classes("font-medium")
+                ui.label(
+                    "Ahora solo tú la ves." if me["hides_all"]
+                    else "La casa ve lo tuyo, menos lo que marcas como privado."
+                ).classes("text-xs text-muted")
+
+            def toggle(e):
+                if require_role() is None:
+                    return
+                with get_db() as db:
+                    hs.set_health_private(db, user["id"], bool(e.value))
+                refresh()
+
+            ui.switch(value=me["hides_all"], on_change=toggle).props("color=primary")
+
+    # --- The rest of the household ---
+    tour_target(section_title("La casa"), "health-others")
+    if not others:
+        empty_state("diversity_3", "Nadie más comparte su información de salud",
+                    "Cuando alguien anote un tratamiento o una dolencia, aparecerá aquí.")
+    for person in others:
+        _render_person(person)
+
+    # --- Your agent ---
+    _render_agent_keys(user, keys, refresh)
+
+
+def _render_person(person: dict):
+    current_t = [t for t in person["treatments"] if t["state"] != hs.FINISHED]
+    current_a = [a for a in person["ailments"] if a["current"]]
+    with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+        with ui.row().classes("w-full items-center gap-3 no-wrap px-4 pt-3 pb-2"):
+            with ui.avatar(color=person["color"], size="md"):
+                ui.label(person["name"][:1].upper()).classes("text-white")
+            ui.label(person["name"]).classes("font-semibold flex-1")
+        if not current_t and not current_a:
+            ui.label("Nada actual.").classes("text-sm text-muted px-4 pb-3")
+        for t in current_t:
+            _render_treatment(t, None, editable=False)
+        for a in current_a:
+            _render_ailment(a, None, editable=False)
+        _render_history(person, None, editable=False)
+
+
+def _render_doses(doses: list[hs.DoseSlot], refresh):
+    """Today's doses: tick each one off when you take it (↶ undoes it)."""
+    now = datetime.now(LOCAL_TZ).strftime("%H:%M")
+    left = sum(1 for d in doses if d.time and not d.taken)
+    tour_target(section_title("Tus tomas de hoy", left), "health-doses")
+    with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+        for d in doses:
+            with ui.element("div").classes("hogar-row").props(f'data-dose="{d.treatment_id}-{d.time or "extra"}"'):
+                ui.label(d.time or "Extra").classes(
+                    "w-12 text-sm font-semibold " + ("text-muted" if d.taken else "")
+                )
+                with ui.column().classes("gap-0 flex-1 min-w-0"):
+                    ui.label(d.name).classes("font-medium truncate" + (" text-muted line-through" if d.taken else ""))
+                    if d.taken:
+                        ui.label(f"Tomada a las {local_time(d.taken_at)}").classes("text-xs text-positive")
+                    elif d.time <= now:  # due from its time on
+                        ui.label("Pendiente" + (f" · {d.dose}" if d.dose else "")).classes("text-xs text-warning")
+                    elif d.dose:
+                        ui.label(d.dose).classes("text-xs text-muted")
+                if d.taken:
+                    ui.button(icon="undo", on_click=lambda d=d: _untake(d, refresh)).props(
+                        "flat round dense color=subtle aria-label='Deshacer toma'"
+                    )
+                else:
+                    check_circle_button(lambda d=d: _take(d.treatment_id, d.time, refresh),
+                                        label="Marcar como tomada")
+
+
+def _take(treatment_id: int, time: str | None, refresh):
+    current = require_role()
+    if current is None:
+        return
+    try:
+        with get_db() as db:
+            hs.take_dose(db, current["id"], treatment_id, time)
+    except ValueError as e:
+        show_error(str(e))
+        return
+    ui.notify("Toma anotada", type="positive", position="top")
+    refresh()
+
+
+def _untake(d: hs.DoseSlot, refresh):
+    current = require_role()
+    if current is None:
+        return
+    try:
+        with get_db() as db:
+            hs.untake_dose(db, current["id"], d.log_id)
+    except ValueError as e:
+        show_error(str(e))
+        return
+    ui.notify("Toma quitada", type="info", position="top")
+    refresh()
+
+
+def _render_history(person: dict, refresh, *, editable: bool):
+    """The finished treatments and past ailments, folded away."""
+    finished_t = [t for t in person["treatments"] if t["state"] == hs.FINISHED][:HISTORY_LIMIT]
+    past_a = [a for a in person["ailments"] if not a["current"]][:HISTORY_LIMIT]
+    if not finished_t and not past_a:
+        return
+    wrapper = ui.card().classes("w-full p-0 gap-0 overflow-hidden") if editable else ui.element("div").classes("w-full")
+    with wrapper:
+        with ui.expansion(f"Historial ({len(finished_t) + len(past_a)})", icon="history").classes(
+            "w-full hogar-flush"
+        ).props("header-class='text-muted'"):
+            for t in finished_t:
+                _render_treatment(t, refresh, editable=editable)
+            for a in past_a:
+                _render_ailment(a, refresh, editable=editable)
+
+
+def _dates_label(start: date | None, end: date | None, *, since: str, until: str) -> str:
+    if start and end:
+        return f"{format_day(start)} – {format_day(end)}"
+    if start:
+        return f"{since} {format_day(start)}"
+    if end:
+        return f"{until} {format_day(end)}"
+    return ""
+
+
+def _tags(entry: dict):
+    if entry["private"]:
+        pill("Privado", "neutral", icon="lock")
+    if entry["by_agent"]:
+        pill("Agente", "info", icon="smart_toy")
+
+
+def _render_treatment(t: dict, refresh, *, editable: bool):
+    row = ui.element("div").classes("hogar-row" + (" hogar-row--tappable cursor-pointer" if editable else ""))
+    if editable:
+        row.on("click", lambda: _treatment_dialog(t, refresh))
+    with row:
+        with ui.element("div").classes("hogar-icon-badge"):
+            ui.icon("medication", size="22px")
+        with ui.column().classes("gap-0 flex-1 min-w-0"):
+            with ui.row().classes("items-center gap-1"):
+                ui.label(t["name"]).classes("font-medium" + (" text-muted" if t["state"] == hs.FINISHED else ""))
+                if t["state"] == hs.UPCOMING:
+                    pill("Próximo", "warning")
+                _tags(t)
+            details = " · ".join(x for x in (t["dose"], t["schedule"]) if x)
+            if details:
+                ui.label(details).classes("text-sm")
+            if t["dose_times"] and t["state"] != hs.FINISHED:
+                with ui.row().classes("items-center gap-1 text-xs text-muted"):
+                    ui.icon("notifications_active" if t["reminders"] else "schedule", size="14px")
+                    ui.label(" · ".join(t["dose_times"]))
+            extra = " · ".join(x for x in (
+                t["reason"],
+                _dates_label(t["start_date"], t["end_date"], since="Desde el", until="Hasta el"),
+            ) if x)
+            if extra:
+                ui.label(extra).classes("text-xs text-muted")
+        if editable:
+            ui.icon("chevron_right", size="22px").classes("text-muted")
+
+
+def _render_ailment(a: dict, refresh, *, editable: bool):
+    row = ui.element("div").classes("hogar-row" + (" hogar-row--tappable cursor-pointer" if editable else ""))
+    if editable:
+        row.on("click", lambda: _ailment_dialog(a, refresh))
+    with row:
+        with ui.element("div").classes("hogar-icon-badge"):
+            ui.icon("sick", size="22px")
+        with ui.column().classes("gap-0 flex-1 min-w-0"):
+            with ui.row().classes("items-center gap-1"):
+                ui.label(a["name"]).classes("font-medium" + ("" if a["current"] else " text-muted"))
+                if a["severity"]:
+                    pill(hs.SEVERITY_LABELS[a["severity"]], {1: "neutral", 2: "warning", 3: "danger"}[a["severity"]])
+                _tags(a)
+            ui.label(_dates_label(a["started_on"], a["ended_on"], since="Desde el", until="Hasta el")).classes(
+                "text-xs text-muted"
+            )
+            if a["notes"]:
+                ui.label(a["notes"]).classes("text-sm")
+        if editable:
+            ui.icon("chevron_right", size="22px").classes("text-muted")
+
+
+# ---------- Dialogs ----------
+
+def _date_input(label: str, value: date | None):
+    # One per line: a phone's date field doesn't shrink enough to fit two side by side
+    return ui.input(label, value=value.isoformat() if value else "").props(
+        "outlined dense type=date stack-label clearable"
+    ).classes("w-full")
+
+
+def _save(change, message: str, dialog, refresh) -> None:
+    """Run `change(db, user_id)` for the logged-in person, then close and refresh; show what went wrong."""
+    current = require_role()
+    if current is None:
+        return
+    try:
+        with get_db() as db:
+            change(db, current["id"])
+    except ValueError as e:
+        show_error(str(e))
+        return
+    dialog.close()
+    show_success(message)
+    refresh()
+
+
+def _treatment_dialog(t: dict | None, refresh):
+    with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
+        ui.label("Editar tratamiento" if t else "Nuevo tratamiento").classes("text-base font-semibold")
+        name = ui.input("Medicina o tratamiento", value=t["name"] if t else "",
+                        placeholder="Amoxicilina 500 mg").classes("w-full").props("outlined dense")
+        dose = ui.input("Dosis", value=t["dose"] if t else "", placeholder="1 cápsula").classes(
+            "w-full").props("outlined dense")
+        schedule = ui.input("Cada cuánto", value=t["schedule"] if t else "",
+                            placeholder="Cada 8 horas, con comida").classes("w-full").props("outlined dense")
+        reason = ui.input("Para qué", value=t["reason"] if t else "",
+                          placeholder="Infección de garganta").classes("w-full").props("outlined dense")
+        times = ui.input("Horas de las tomas", value=", ".join(t["dose_times"]) if t else "",
+                         placeholder="08:00, 16:00, 24:00").classes("w-full").props(
+            "outlined dense hint='Separadas por comas. Vacío: sin horario fijo (si hay dolor…)'")
+        reminders = ui.checkbox("Recordarme a esas horas", value=t["reminders"] if t else True)
+        start = _date_input("Desde", t["start_date"] if t else local_today())
+        end = _date_input("Hasta (vacío: sin fecha de fin)", t["end_date"] if t else None)
+        notes = ui.textarea("Notas", value=t["notes"] if t else "").classes("w-full").props(
+            "outlined dense autogrow")
+        private = ui.checkbox("Solo para mí (la casa no lo ve)", value=t["private"] if t else False)
+
+        def fields() -> dict:
+            return {"name": name.value or "", "dose": dose.value or "", "schedule": schedule.value or "",
+                    "reason": reason.value or "", "start_date": start.value or None,
+                    "end_date": end.value or None, "notes": notes.value or "", "private": private.value,
+                    "dose_times": times.value or "", "reminders": reminders.value}
+
+        def save():
+            if t:
+                _save(lambda db, uid: hs.update_treatment(db, uid, t["id"], **fields()),
+                      "Tratamiento guardado", dialog, refresh)
+            else:
+                _save(lambda db, uid: hs.add_treatment(db, uid, **fields()),
+                      "Tratamiento agregado", dialog, refresh)
+
+        with ui.row().classes("w-full gap-2 mt-1"):
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
+            ui.button("Guardar", on_click=save).classes("flex-1").props("color=primary")
+        if t:
+            with ui.row().classes("w-full gap-2 justify-between"):
+                if t["state"] == hs.CURRENT:
+                    ui.button("Anotar una toma", icon="medication", on_click=lambda: _save(
+                        lambda db, uid: hs.take_dose(db, uid, t["id"]),
+                        "Toma anotada", dialog, refresh,
+                    )).props("flat dense no-caps color=primary")
+                    ui.button("Terminar hoy", icon="event_available", on_click=lambda: _save(
+                        lambda db, uid: hs.end_treatment(db, uid, t["id"]),
+                        "Tratamiento terminado", dialog, refresh,
+                    )).props("flat dense no-caps color=primary")
+                ui.button("Borrar", icon="delete", on_click=lambda: confirm_dialog(
+                    "¿Borrar este tratamiento?",
+                    "Si ya no lo tomas, mejor «Terminar hoy»: así queda en tu historial.",
+                    "Borrar",
+                    lambda: _save(lambda db, uid: hs.delete_treatment(db, uid, t["id"]),
+                                  "Tratamiento borrado", dialog, refresh),
+                )).props("flat dense no-caps color=negative")
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
+def _ailment_dialog(a: dict | None, refresh):
+    with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
+        ui.label("Editar dolencia" if a else "Anotar una dolencia").classes("text-base font-semibold")
+        name = ui.input("¿Qué sientes o tienes?", value=a["name"] if a else "",
+                        placeholder="Dolor de cabeza").classes("w-full").props("outlined dense")
+        started = _date_input("Desde", a["started_on"] if a else local_today())
+        ended = _date_input("Hasta (vacío: todavía sigue)", a["ended_on"] if a else None)
+        ui.label("Intensidad").classes("text-xs text-muted -mb-2")
+        severity = ui.toggle({0: "Sin decir", 1: "Leve", 2: "Moderada", 3: "Fuerte"},
+                             value=(a["severity"] or 0) if a else 0).props(
+            "spread no-caps unelevated rounded toggle-color=primary color=surface text-color=subtle dense"
+        ).classes("w-full hogar-toggle")
+        notes = ui.textarea("Notas", value=a["notes"] if a else "",
+                            placeholder="Qué ayudó, qué lo provocó…").classes("w-full").props("outlined dense autogrow")
+        private = ui.checkbox("Solo para mí (la casa no lo ve)", value=a["private"] if a else False)
+
+        def fields() -> dict:
+            return {"name": name.value or "", "started_on": started.value or None,
+                    "ended_on": ended.value or None, "severity": severity.value or None,
+                    "notes": notes.value or "", "private": private.value}
+
+        def save():
+            if a:
+                _save(lambda db, uid: hs.update_ailment(db, uid, a["id"], **fields()),
+                      "Dolencia guardada", dialog, refresh)
+            else:
+                _save(lambda db, uid: hs.add_ailment(db, uid, **fields()),
+                      "Dolencia anotada", dialog, refresh)
+
+        with ui.row().classes("w-full gap-2 mt-1"):
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
+            ui.button("Guardar", on_click=save).classes("flex-1").props("color=primary")
+        if a:
+            with ui.row().classes("w-full gap-2 justify-between"):
+                if a["current"]:
+                    ui.button("Ya pasó", icon="event_available", on_click=lambda: _save(
+                        lambda db, uid: hs.end_ailment(db, uid, a["id"]),
+                        "Dolencia terminada", dialog, refresh,
+                    )).props("flat dense no-caps color=primary")
+                ui.button("Borrar", icon="delete", on_click=lambda: confirm_dialog(
+                    "¿Borrar esta dolencia?", "Se quita de tu historial.", "Borrar",
+                    lambda: _save(lambda db, uid: hs.delete_ailment(db, uid, a["id"]),
+                                  "Dolencia borrada", dialog, refresh),
+                )).props("flat dense no-caps color=negative")
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
+# ---------- Your agent ----------
+
+def _render_agent_keys(user: dict, keys: list[dict], refresh):
+    section_title("Tu agente")
+    with tour_target(ui.card().classes("w-full p-4 gap-3"), "health-agent"):
+        with ui.row().classes("items-center gap-3 no-wrap"):
+            with ui.element("div").classes("hogar-icon-badge"):
+                ui.icon("smart_toy", size="22px")
+            with ui.column().classes("gap-0 min-w-0"):
+                ui.label("Conectar tu agente").classes("font-medium")
+                ui.label(
+                    "Tu asistente de IA (Claude, por ejemplo) puede anotar aquí tus tratamientos y "
+                    "dolencias cuando se los cuentes. Dale una clave: con ella solo puede ver y "
+                    "cambiar lo tuyo, y hacer lo que tú puedes hacer en la app."
+                ).classes("text-xs text-muted")
+        for key in keys:
+            with ui.row().classes("w-full items-center gap-2 no-wrap"):
+                ui.icon("key", size="20px").classes("text-muted")
+                with ui.column().classes("gap-0 flex-1 min-w-0"):
+                    ui.label(key["label"]).classes("text-sm font-medium truncate")
+                    used = (f"Usada el {format_day(key['last_used_at'].date())}" if key["last_used_at"]
+                            else "Sin usar todavía")
+                    ui.label(f"{key['hint']}… · {used}").classes("text-xs text-muted")
+                ui.button(icon="delete", on_click=lambda k=key: confirm_dialog(
+                    "¿Quitar esta clave?",
+                    f"«{k['label']}» deja de funcionar ahora mismo: ese agente ya no podrá entrar.",
+                    "Quitar",
+                    lambda: _revoke(k["id"], refresh),
+                )).props("flat round dense color=subtle aria-label='Quitar clave'")
+        ui.button("Crear una clave", icon="add", on_click=lambda: _new_key_dialog(refresh)).props(
+            "flat no-caps color=primary"
+        ).classes("self-start -ml-2")
+
+
+def _revoke(key_id: int, refresh):
+    current = require_role()
+    if current is None:
+        return
+    try:
+        with get_db() as db:
+            revoke_key(db, key_id, current["id"])
+    except ValueError as e:
+        show_error(str(e))
+        return
+    show_success("Clave quitada")
+    refresh()
+
+
+def _new_key_dialog(refresh):
+    with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
+        ui.label("Nueva clave para tu agente").classes("text-base font-semibold")
+        body = ui.column().classes("w-full gap-3")
+        with body:
+            label = ui.input("¿Para qué agente es?", placeholder="Claude en mi teléfono").classes(
+                "w-full").props("outlined dense")
+            with ui.row().classes("w-full gap-2 mt-1"):
+                ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
+
+                def create():
+                    current = require_role()
+                    if current is None:
+                        return
+                    try:
+                        with get_db() as db:
+                            _, key = create_key(db, current["id"], label.value or "")
+                    except ValueError as e:
+                        show_error(str(e))
+                        return
+                    created["yes"] = True
+                    body.clear()
+                    with body:
+                        _show_new_key(key, dialog)
+
+                ui.button("Crear", on_click=create).classes("flex-1").props("color=primary")
+
+    # Redraw the page (with the new key on its list) only once the dialog is
+    # closed: redrawing now would close it before the key is copied.
+    created = {"yes": False}
+
+    def on_hide():
+        dialog.delete()
+        if created["yes"]:
+            refresh()
+
+    dialog.on("hide", on_hide)
+    dialog.open()
+
+
+def _show_new_key(key: str, dialog):
+    ui.label("Cópiala ahora: por seguridad no se vuelve a mostrar.").classes("text-sm font-medium")
+    ui.label(key).classes("w-full p-3 rounded-lg bg-gray-100 font-mono text-xs break-all").props(
+        "data-agent-key"
+    )
+    ui.button("Copiar", icon="content_copy", on_click=lambda: (
+        ui.clipboard.write(key), ui.notify("Clave copiada", type="positive", position="top")
+    )).props("flat no-caps color=primary").classes("self-start -ml-2")
+    ui.label(
+        "En tu agente, agrega el servidor MCP de la casa y usa esta clave en el encabezado "
+        "«Authorization: Bearer <clave>». Si la pierdes, quítala y crea otra."
+    ).classes("text-xs text-muted")
+    ui.button("Listo", on_click=dialog.close).classes("w-full").props("color=primary")
