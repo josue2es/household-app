@@ -98,3 +98,28 @@ def test_making_and_removing_a_key_for_your_agent(open_app, base_url):
     leo.get_by_role("button", name="Quitar clave").click()
     leo.get_by_role("button", name="Quitar", exact=True).click()
     expect(entry).to_have_count(0)
+
+
+def test_ticking_off_todays_doses(open_app, base_url):
+    rosa = open_app("Rosa")
+    open_page(rosa, base_url + "/health")
+    rosa.get_by_role("button", name="Agregar tratamiento").click()
+    rosa.get_by_label("Medicina o tratamiento").fill("Amoxicilina 500 mg")
+    rosa.get_by_label("Horas de las tomas").fill("0:00, 23:59")
+    rosa.get_by_role("button", name="Guardar").click()
+
+    first = rosa.locator("[data-dose$='-00:00']")
+    expect(first).to_be_visible()
+    expect(first.get_by_text("Pendiente")).to_be_visible()  # midnight has always passed
+    expect(rosa.locator("[data-dose$='-23:59']")).to_be_visible()
+    expect(rosa.get_by_text("00:00 · 23:59")).to_be_visible()  # on the treatment too
+
+    first.get_by_role("button", name="Marcar como tomada").click()
+    expect(first.get_by_text(re.compile(r"^Tomada a las \d\d:\d\d$"))).to_be_visible()
+    first.get_by_role("button", name="Deshacer toma").click()
+    expect(first.get_by_text("Pendiente")).to_be_visible()
+
+    # An extra dose, from the treatment
+    rosa.locator(".hogar-row", has_text="Amoxicilina 500 mg").filter(has=rosa.locator(".q-icon", has_text="chevron_right")).click()
+    rosa.get_by_role("button", name="Anotar una toma").click()
+    expect(rosa.locator("[data-dose$='-extra']")).to_be_visible()

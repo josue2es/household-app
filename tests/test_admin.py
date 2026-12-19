@@ -280,8 +280,13 @@ def test_deleting_a_user_deletes_their_health_and_keys(monkeypatch, capsys, user
     from app.services import health_service as hs
     from app.services.agent_key_service import create_key
 
+    from app.models import DoseLog, DoseReminder
+    from factories import local_today
+
     with get_db() as db:
-        hs.add_treatment(db, users[ROLE_HOUSEKEEPER], name="Metformina")
+        metformina = hs.add_treatment(db, users[ROLE_HOUSEKEEPER], name="Metformina", dose_times="08:00").id
+        hs.take_dose(db, users[ROLE_HOUSEKEEPER], metformina, "08:00")
+        db.add(DoseReminder(treatment_id=metformina, day=local_today(), slot="08:00"))
         hs.add_ailment(db, users[ROLE_HOUSEKEEPER], name="Gripe")
         hs.add_treatment(db, users[ROLE_MANAGER], name="Vitamina D")
         create_key(db, users[ROLE_HOUSEKEEPER], "Agente")
@@ -292,6 +297,7 @@ def test_deleting_a_user_deletes_their_health_and_keys(monkeypatch, capsys, user
         assert db.get(User, users[ROLE_HOUSEKEEPER]) is None
         assert [t.name for t in db.query(Treatment)] == ["Vitamina D"]  # Marta's stays
         assert db.query(Ailment).count() == 0 and db.query(AgentKey).count() == 0
+        assert db.query(DoseLog).count() == 0 and db.query(DoseReminder).count() == 0
 
 
 def test_the_cli_offers_the_family_role(monkeypatch):

@@ -99,7 +99,9 @@ If several housekeepers have accounts, they share the same daily checks and feed
 
 ### Salud (Health)
 
-Each person keeps their **treatments** (a medicine with its dose, how often, what it's for, from and until when) and their **ailments** (what they felt, from and until when, how strong: leve, moderada, fuerte). Tap one to change it, end it (*Terminar hoy*, *Ya pasó*: it moves to the history) or delete it.
+Each person keeps their **treatments** (a medicine with its dose, how often, what it's for, from and until when, and its dose times) and their **ailments** (what they felt, from and until when, how strong: leve, moderada, fuerte). Tap one to change it, end it (*Terminar hoy*, *Ya pasó*: it moves to the history) or delete it.
+
+**Doses.** A treatment can have **dose times** (*Horas de las tomas*: `08:00, 16:00, 24:00`; empty for a medicine taken as needed). Each day it's going, **Tus tomas de hoy** lists every dose time: tap its circle when you take it (↶ undoes it); a dose whose time has come shows *Pendiente*. *Anotar una toma* (in the treatment) logs an extra dose. With **Recordarme a esas horas** on, a [notification](#notifications) arrives at each time the dose isn't marked yet. Doses are only shown to their owner.
 
 **Who sees what.** The household sees everyone's entries, except:
 
@@ -121,6 +123,7 @@ Hogar can alert phones even when the app is closed:
 | Managers | The housekeeper sends a proof photo | *Nueva foto para revisar — Rosa terminó «Sacar la basura»* |
 | Housekeepers | A check is rated (or a rating is edited) | *Nueva evaluación ★★★★☆ — «Sacar la basura»: comment* |
 | Housekeepers | Every morning at `PUSH_REMINDER_HOUR` (8 a.m.), except on days off | *Buenos días — Hoy tienes 6 tareas* |
+| Anyone | At each [dose time](#salud-health) of their treatments, if the dose isn't marked yet (checked every minute; skipped if more than 30 minutes late, e.g. the app was off) | *Hora de tu medicina: Losartán 50 mg — 1 tableta · toma de las 08:00*. For a private treatment, no name: *Hora de tu medicina — Tienes una toma de las 08:00* |
 
 Each person turns them on **on each phone**: avatar menu → **Activar notificaciones** (the phone asks for permission and a test notification arrives). Tap it again to turn them off on that phone. Tapping a notification opens the page it's about.
 
@@ -556,6 +559,11 @@ Health tools (a person's own key only, on their own information):
 | `log_ailment(name, started_on, ended_on, severity, notes, private)` | Note an ailment; `severity` 1 mild, 2 moderate, 3 strong (0: not said) |
 | `update_ailment(ailment_id, …)` / `end_ailment(ailment_id, ended_on)` / `delete_ailment(ailment_id)` | The same for ailments |
 | `set_health_hidden(hidden)` | Hide all of it from the household, or share it again |
+| `log_dose(treatment_id, time, day)` | The person took a dose: the one of `time` (`"08:00"`), or an extra one when empty; `day` for one forgotten earlier |
+| `undo_dose(dose_id)` | Unmark a dose marked by mistake |
+| `get_dose_history(treatment_id, days)` | For each day it was going: dose times taken and missed, extra doses; and the totals |
+
+`add_treatment` and `update_treatment` also take `dose_times` (`"08:00, 20:00"`) and `reminders`; `get_my_health` includes `today_doses`.
 
 ### Enabling it on a VPS
 

@@ -454,9 +454,13 @@ def get_my_health(ctx: Context | None = None) -> dict:
     Treatment fields: id, name, dose, schedule, reason, start_date, end_date
     (YYYY-MM-DD or null), state (current, upcoming, finished), notes, private,
     written_by (app or agent).
+    dose_times: the times of day of each dose ("08:00"), reminders: whether
+    the person gets a notification at each one.
     Ailment fields: id, name, started_on, ended_on (null: still going),
     current, severity (1 mild, 2 moderate, 3 strong, or null), notes,
     private, written_by.
+    today_doses: today's doses, by time: treatment_id, name, dose, time (null
+    for an extra dose), taken, dose_id, taken_at (HH:MM).
     hidden_from_household: true when the person hides all of it from the others.
     """
     person = _person(ctx)
@@ -472,6 +476,7 @@ def get_my_health(ctx: Context | None = None) -> dict:
             "hidden_from_household": hidden,
             "treatments": [hs.treatment_dict(t, today) for t in treatments],
             "ailments": [hs.ailment_dict(a, today) for a in ailments],
+            "today_doses": [hs.dose_dict(d) for d in hs.doses_for_day(db, person.user_id, today)],
         }
 
 
@@ -497,6 +502,8 @@ def add_treatment(
     end_date: str = "",
     notes: str = "",
     private: bool = False,
+    dose_times: str = "",
+    reminders: bool = True,
     ctx: Context | None = None,
 ) -> str:
     """
@@ -511,12 +518,17 @@ def add_treatment(
         end_date:   YYYY-MM-DD when it ends; empty if there's no planned end.
         notes:      Anything else worth knowing (who prescribed it, side effects...).
         private:    True: only this person sees it in the app, not the household.
+        dose_times: The times of day of each dose, local time, e.g. "08:00, 16:00, 24:00"
+                    for every 8 hours. Empty when there are no fixed times (as needed).
+                    Ask the person when they take it rather than guessing.
+        reminders:  Notify the person at each dose time if it isn't marked taken yet.
     Write in the person's language (the app is in Spanish).
     """
     def change(db, person):
         t = hs.add_treatment(db, person.user_id, source=SOURCE_AGENT, name=name, dose=dose,
                              schedule=schedule, reason=reason, start_date=start_date,
-                             end_date=end_date, notes=notes, private=private)
+                             end_date=end_date, notes=notes, private=private,
+                             dose_times=dose_times, reminders=reminders)
         return f"✓ Treatment '{t.name}' added (id {t.id})."
     return _run(ctx, change)
 
@@ -532,11 +544,14 @@ def update_treatment(
     end_date: str | None = None,
     notes: str | None = None,
     private: bool | None = None,
+    dose_times: str | None = None,
+    reminders: bool | None = None,
     ctx: Context | None = None,
 ) -> str:
     """
     Change one of this person's treatments (e.g. a new dose). Only the
-    fields you give change; give a date as "" to clear it.
+    fields you give change; give a date as "" to clear it, dose_times as ""
+    to remove the fixed times.
 
     Args:
         treatment_id: The id from get_my_health.
@@ -545,7 +560,8 @@ def update_treatment(
     def change(db, person):
         t = hs.update_treatment(db, person.user_id, treatment_id, source=SOURCE_AGENT, **_changes(
             name=name, dose=dose, schedule=schedule, reason=reason, start_date=start_date,
-            end_date=end_date, notes=notes, private=private))
+            end_date=end_date, notes=notes, private=private, dose_times=dose_times,
+            reminders=reminders))
         return f"✓ Treatment '{t.name}' updated."
     return _run(ctx, change)
 
@@ -579,6 +595,60 @@ def delete_treatment(treatment_id: int, ctx: Context | None = None) -> str:
         hs.delete_treatment(db, person.user_id, treatment_id)
         return f"✓ Treatment {treatment_id} deleted."
     return _run(ctx, change)
+
+
+@mcp.tool()
+def log_dose(treatment_id: int, time: str = "", day: str = "", ctx: Context | None = None) -> str:
+    """
+    The person took a dose: mark it as taken (now). That also stops its reminder.
+
+    Args:
+        treatment_id: The id from get_my_health.
+        time:         Which dose time it was for, e.g. "08:00" (see today_doses in
+                      get_my_health). Empty for an extra dose, outside the dose times.
+        day:          YYYY-MM-DD, for a dose they forgot to mark earlier; empty for today.
+    """
+    def change(db, person):
+        log = hs.take_dose(db, person.user_id, treatment_id, time or None, day=day, source=SOURCE_AGENT)
+        which = f"the {log.slot} dose" if log.slot else "an extra dose"
+        return f"✓ Marked {which} as taken on {log.day.isoformat()} (dose_id {log.id})."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def undo_dose(dose_id: int, ctx: Context | None = None) -> str:
+    """
+    Undo a dose marked as taken by mistake.
+
+    Args:
+        dose_id: The dose_id from get_my_health's today_doses, or from log_dose.
+    """
+    def change(db, person):
+        hs.untake_dose(db, person.user_id, dose_id)
+        return f"✓ Dose {dose_id} unmarked."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def get_dose_history(treatment_id: int, days: int = 7, ctx: Context | None = None) -> dict:
+    """
+    How the person has been taking one treatment over the last `days` days
+    (1-90, today included): for each day it was current, the dose times taken
+    and missed, and the extra doses; plus the totals (taken of due). Today's
+    times that haven't come yet don't count as missed.
+
+    Args:
+        treatment_id: The id from get_my_health.
+        days:         How many days back, today included.
+    """
+    person = _person(ctx)
+    if person is None:
+        return {"error": NEEDS_PERSONAL_KEY}
+    try:
+        with get_db() as db:
+            return hs.dose_history(db, person.user_id, treatment_id, days)
+    except ValueError as e:
+        return {"error": str(e)}
 
 
 @mcp.tool()

@@ -1,0 +1,220 @@
+"""
+Doses (app/services/health_service.py): dose times, ticking doses off,
+the history, and the reminders at each dose time (push_service).
+"""
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from app import mcp_server as ms
+from app.database import get_db
+from app.models import ROLE_HOUSEKEEPER, ROLE_MANAGER, DoseLog, DoseReminder, User
+from app.services import health_service as hs
+from app.services import push_service
+from app.services.agent_key_service import create_key
+from app.services.task_service import LOCAL_TZ
+from factories import local_today
+
+
+def treatment(owner, times="08:00, 20:00", **fields):
+    with get_db() as db:
+        return hs.add_treatment(db, owner, **{"name": "Amoxicilina 500 mg", "dose": "1 cápsula",
+                                              "dose_times": times, **fields}).id
+
+
+def today_at(hour, minute=0):
+    """A local, timezone-aware moment today (as main.py passes to the reminders)."""
+    t = local_today()
+    return datetime(t.year, t.month, t.day, hour, minute, tzinfo=LOCAL_TZ)
+
+
+# ---------- Dose times ----------
+
+@pytest.mark.parametrize("value, expected", [
+    ("8:00, 20:00", ["08:00", "20:00"]),
+    ("20:00 8:00 8:00", ["08:00", "20:00"]),      # sorted, once each
+    ("8.30; 14h05", ["08:30", "14:05"]),
+    ("24:00", ["00:00"]),
+    (["7:15"], ["07:15"]),
+    ("", []),
+    (None, []),
+])
+def test_dose_times_are_read_kindly(value, expected):
+    assert hs.parse_dose_times(value) == expected
+
+
+@pytest.mark.parametrize("value", ["25:00", "8", "8:60", "ocho", "a las 8"])
+def test_wrong_dose_times_are_refused(value):
+    with pytest.raises(ValueError, match="Hora no válida"):
+        hs.parse_dose_times(value)
+
+
+def test_at_most_twelve_doses_a_day():
+    with pytest.raises(ValueError, match="Hasta 12"):
+        hs.parse_dose_times(", ".join(f"{h}:00" for h in range(13)))
+
+
+# ---------- Ticking doses off ----------
+
+def test_todays_doses_and_ticking_them_off(users):
+    rosa = users[ROLE_HOUSEKEEPER]
+    amox = treatment(rosa)
+    treatment(rosa, name="Vitamina D", times="")          # no fixed times: no dose to tick
+    treatment(rosa, name="Ya terminado", times="09:00", end_date=local_today() - timedelta(days=1),
+              start_date=local_today() - timedelta(days=5))
+
+    with get_db() as db:
+        doses = hs.doses_for_day(db, rosa)
+        assert [(d.name, d.time, d.taken) for d in doses] == [
+            ("Amoxicilina 500 mg", "08:00", False), ("Amoxicilina 500 mg", "20:00", False)]
+
+        log = hs.take_dose(db, rosa, amox, "8:00")
+        with pytest.raises(ValueError, match="ya está marcada"):
+            hs.take_dose(db, rosa, amox, "08:00")
+        with pytest.raises(ValueError, match="no tiene una toma a las 09:00"):
+            hs.take_dose(db, rosa, amox, "09:00")
+        with pytest.raises(ValueError, match="una sola hora"):
+            hs.take_dose(db, rosa, amox, "08:00, 20:00")
+        hs.take_dose(db, rosa, amox)                        # an extra one
+        doses = hs.doses_for_day(db, rosa)
+        assert [(d.time, d.taken) for d in doses] == [("08:00", True), ("20:00", False), (None, True)]
+
+        hs.untake_dose(db, rosa, log.id)
+        assert [d.taken for d in hs.doses_for_day(db, rosa)] == [False, False, True]
+
+
+def test_only_the_owner_ticks_or_unticks_their_doses(users):
+    rosa, marta = users[ROLE_HOUSEKEEPER], users[ROLE_MANAGER]
+    amox = treatment(rosa)
+    with get_db() as db:
+        log = hs.take_dose(db, rosa, amox, "08:00")
+        with pytest.raises(ValueError, match="No se encontró"):
+            hs.take_dose(db, marta, amox, "20:00")
+        with pytest.raises(ValueError, match="No se encontró"):
+            hs.untake_dose(db, marta, log.id)
+        assert hs.doses_for_day(db, marta) == []  # nobody else's doses on your list
+
+
+def test_no_doses_on_days_the_treatment_is_not_going(users):
+    rosa = users[ROLE_HOUSEKEEPER]
+    later = treatment(rosa, start_date=local_today() + timedelta(days=2))
+    now = treatment(rosa, name="Ahora")
+    with get_db() as db:
+        with pytest.raises(ValueError, match="no está en curso"):
+            hs.take_dose(db, rosa, later, "08:00")
+        with pytest.raises(ValueError, match="no ha llegado"):
+            hs.take_dose(db, rosa, now, "08:00", day=local_today() + timedelta(days=1))
+        # A dose forgotten yesterday can still be marked
+        hs.take_dose(db, rosa, now, "20:00", day=local_today() - timedelta(days=1))
+
+
+def test_deleting_a_treatment_deletes_its_doses_and_reminders(users):
+    rosa = users[ROLE_HOUSEKEEPER]
+    amox = treatment(rosa)
+    with get_db() as db:
+        hs.take_dose(db, rosa, amox, "08:00")
+        db.add(DoseReminder(treatment_id=amox, day=local_today(), slot="20:00"))
+    with get_db() as db:
+        hs.delete_treatment(db, rosa, amox)
+    with get_db() as db:
+        assert db.query(DoseLog).count() == 0 and db.query(DoseReminder).count() == 0
+
+
+def test_the_history_counts_taken_and_missed_doses(users, monkeypatch):
+    rosa = users[ROLE_HOUSEKEEPER]
+    today = local_today()
+    amox = treatment(rosa, start_date=today - timedelta(days=2))
+    with get_db() as db:
+        hs.take_dose(db, rosa, amox, "08:00", day=today - timedelta(days=2))
+        hs.take_dose(db, rosa, amox, "20:00", day=today - timedelta(days=2))
+        hs.take_dose(db, rosa, amox, "08:00", day=today - timedelta(days=1))
+        hs.take_dose(db, rosa, amox, day=today - timedelta(days=1))  # extra
+        history = hs.dose_history(db, rosa, amox, days=7)
+
+    # Only the days it was going: 2 days ago, yesterday, today
+    assert [d["day"] for d in history["days"]] == [(today - timedelta(days=n)).isoformat() for n in (2, 1, 0)]
+    two_ago, yesterday, _today = history["days"]
+    assert two_ago == {"day": two_ago["day"], "taken": ["08:00", "20:00"], "missed": [], "extra_doses": 0}
+    assert yesterday["missed"] == ["20:00"] and yesterday["extra_doses"] == 1
+    assert history["taken"] == 3 and history["due"] >= 4
+
+
+# ---------- Reminders ----------
+
+def due(now):
+    with get_db() as db:
+        return [(r.name, r.time) for r in hs.due_reminders(db, now)]
+
+
+def test_a_reminder_goes_at_its_time_once(users):
+    treatment(users[ROLE_HOUSEKEEPER])
+    assert due(today_at(7, 59)) == []
+    assert due(today_at(8, 0)) == [("Amoxicilina 500 mg", "08:00")]
+    assert due(today_at(8, 1)) == []          # already sent
+    assert due(today_at(20, 29)) == [("Amoxicilina 500 mg", "20:00")]
+
+
+def test_late_reminders_are_skipped(users):
+    # The app was off at 08:00 and starts at 08:31: too late to be useful
+    treatment(users[ROLE_HOUSEKEEPER])
+    assert due(today_at(8, 31)) == []
+
+
+def test_no_reminder_when_taken_turned_off_finished_or_deactivated(users):
+    rosa, marta = users[ROLE_HOUSEKEEPER], users[ROLE_MANAGER]
+    taken = treatment(rosa, name="Tomada")
+    treatment(rosa, name="Sin aviso", reminders=False)
+    treatment(rosa, name="Terminada", start_date=local_today() - timedelta(days=9),
+              end_date=local_today() - timedelta(days=1))
+    treatment(marta, name="De Marta")
+    with get_db() as db:
+        hs.take_dose(db, rosa, taken, "08:00")
+        db.get(User, marta).is_active = False
+    assert due(today_at(8, 0)) == []
+
+
+def test_a_private_treatment_is_reminded_without_its_name(users, monkeypatch):
+    rosa = users[ROLE_HOUSEKEEPER]
+    treatment(rosa, name="Sertralina 50 mg", times="08:00", private=True)
+    treatment(rosa, name="Losartán 50 mg", times="08:00", dose="1 tableta")
+    sent = []
+    monkeypatch.setattr(push_service, "send", lambda ids, title, body, url, tag=None: sent.append(
+        (ids, title, body, url)))
+
+    assert push_service.dose_reminders(today_at(8, 0)) == 2
+    by_title = {title: (ids, body, url) for ids, title, body, url in sent}
+    assert by_title["Hora de tu medicina: Losartán 50 mg"] == (
+        [rosa], "1 tableta · toma de las 08:00. Márcala en Salud al tomarla.", "/health")
+    private = by_title["Hora de tu medicina"]
+    assert "Sertralina" not in private[1] and "08:00" in private[1]
+    assert push_service.dose_reminders(today_at(8, 5)) == 0  # once
+
+
+# ---------- Through the agent ----------
+
+def test_an_agent_sets_dose_times_and_marks_doses(users):
+    with get_db() as db:
+        key = create_key(db, users[ROLE_HOUSEKEEPER], "Agente")[1]
+    ctx = SimpleNamespace(headers={"authorization": f"Bearer {key}"})
+
+    assert "added" in ms.add_treatment("Ibuprofeno 400 mg", dose_times="8:00, 16:00, 24:00", ctx=ctx)
+    health = ms.get_my_health(ctx)
+    [t] = health["treatments"]
+    assert t["dose_times"] == ["00:00", "08:00", "16:00"] and t["reminders"] is True
+    assert [d["time"] for d in health["today_doses"]] == ["00:00", "08:00", "16:00"]
+
+    msg = ms.log_dose(t["id"], "08:00", ctx=ctx)
+    assert "08:00 dose as taken" in msg
+    assert "ya está marcada" in ms.log_dose(t["id"], "8:00", ctx=ctx)
+    dose = next(d for d in ms.get_my_health(ctx)["today_doses"] if d["time"] == "08:00")
+    assert dose["taken"] is True and dose["taken_at"]
+
+    assert ms.get_dose_history(t["id"], 3, ctx=ctx)["dose_times"] == ["00:00", "08:00", "16:00"]
+    assert "unmarked" in ms.undo_dose(dose["dose_id"], ctx=ctx)
+    assert "updated" in ms.update_treatment(t["id"], dose_times="", ctx=ctx)
+    assert ms.get_my_health(ctx)["today_doses"] == []
+
+    # The household's key gets none of it
+    assert ms.log_dose(t["id"], ctx=None) == ms.NEEDS_PERSONAL_KEY
+    assert ms.get_dose_history(t["id"], ctx=None) == {"error": ms.NEEDS_PERSONAL_KEY}

@@ -11,15 +11,24 @@ Who sees what:
 
 Entries come from the app or from the person's agent (`source`), so the
 Salud page can say which ones the agent wrote.
+
+Doses: a treatment can have dose times ("08:00", "20:00"). Each day it's
+current, each time is a dose to take; taking one is a DoseLog. Extra doses
+(taken as needed, outside the times) are logged too, with no time. Only
+the owner sees their doses. At each time, if the dose isn't taken yet,
+the owner gets a reminder (due_reminders; sent by push_service).
 """
+import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import SOURCE_AGENT, SOURCE_APP, Ailment, Treatment, User
+from app.models import SOURCE_AGENT, SOURCE_APP, Ailment, DoseLog, DoseReminder, Treatment, User
 from app.services.check_service import local_today
+from app.services.task_service import LOCAL_TZ
 
 SOURCES = (SOURCE_APP, SOURCE_AGENT)
 
@@ -28,6 +37,12 @@ SEVERITY_LABELS = {1: "Leve", 2: "Moderada", 3: "Fuerte"}
 # The longest text each field takes (the columns' sizes in app/models.py)
 TREATMENT_LIMITS = {"name": 100, "dose": 100, "schedule": 200, "reason": 200, "notes": 2000}
 AILMENT_LIMITS = {"name": 100, "notes": 2000}
+
+MAX_DOSE_TIMES = 12
+# A reminder is sent from its time until this much later; after that (the
+# app was off, say) it's too late to be useful, and it's skipped.
+REMINDER_WINDOW = timedelta(minutes=30)
+_TIME_RE = re.compile(r"^(\d{1,2})[:.h](\d{2})$")
 
 # A treatment's state on a given day
 CURRENT = "current"      # it's being taken
@@ -106,7 +121,8 @@ def health_fingerprint(db: Session) -> tuple:
     def summary(model):
         return db.query(func.count(model.id), func.max(model.id), func.max(model.updated_at)).one()
     hidden = tuple(uid for (uid,) in db.query(User.id).filter(User.health_private.is_(True)).order_by(User.id))
-    return tuple(summary(Treatment)), tuple(summary(Ailment)), hidden
+    doses = db.query(func.count(DoseLog.id), func.max(DoseLog.id)).one()
+    return tuple(summary(Treatment)), tuple(summary(Ailment)), hidden, tuple(doses)
 
 
 # ---------- State on a given day ----------
@@ -159,9 +175,35 @@ def _source(source: str) -> str:
     return source
 
 
+def parse_dose_times(value) -> list[str]:
+    """
+    Dose times as sorted "HH:MM" texts, from a list or a text such as
+    "8:00, 20:00" (also "8.00", "8h00"; "24:00" is midnight, "00:00").
+    Raises ValueError with a message for the user.
+    """
+    if value is None or value == "":
+        return []
+    parts = value if isinstance(value, (list, tuple)) else re.split(r"[,;\s]+", str(value))
+    times = set()
+    for part in (str(p).strip() for p in parts):
+        if not part:
+            continue
+        match = _TIME_RE.match(part)
+        hour, minute = (int(match[1]), int(match[2])) if match else (-1, -1)
+        if (hour, minute) == (24, 0):
+            hour = 0
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise ValueError(f"Hora no válida «{part}» (usa HH:MM, por ejemplo 08:00)")
+        times.add(f"{hour:02d}:{minute:02d}")
+    if len(times) > MAX_DOSE_TIMES:
+        raise ValueError(f"Hasta {MAX_DOSE_TIMES} tomas al día")
+    return sorted(times)
+
+
 def _clean_treatment(fields: dict) -> dict:
     fields = dict(fields)
-    unknown = set(fields) - {"name", "dose", "schedule", "reason", "start_date", "end_date", "notes", "private"}
+    unknown = set(fields) - {"name", "dose", "schedule", "reason", "start_date", "end_date", "notes", "private",
+                             "dose_times", "reminders"}
     if unknown:
         raise ValueError(f"Campos desconocidos: {', '.join(sorted(unknown))}")
     _text(fields, "name", TREATMENT_LIMITS["name"], "el nombre del tratamiento", required=True)
@@ -174,6 +216,10 @@ def _clean_treatment(fields: dict) -> dict:
         fields["end_date"] = _date(fields["end_date"], "Fin")
     if "private" in fields:
         fields["private"] = bool(fields["private"])
+    if "dose_times" in fields:
+        fields["dose_times"] = parse_dose_times(fields["dose_times"])
+    if "reminders" in fields:
+        fields["reminders"] = bool(fields["reminders"])
     return fields
 
 
@@ -232,7 +278,8 @@ def add_treatment(db: Session, owner_id: int, *, source: str = SOURCE_APP, **fie
     _check_dates(fields.get("start_date"), fields.get("end_date"), "El inicio", "El fin")
     now = datetime.utcnow()
     treatment = Treatment(user_id=owner_id, source=_source(source), created_at=now, updated_at=now,
-                          **{"dose": "", "schedule": "", "reason": "", "notes": "", "private": False, **fields})
+                          **{"dose": "", "schedule": "", "reason": "", "notes": "", "private": False,
+                             "dose_times": [], "reminders": True, **fields})
     db.add(treatment)
     db.flush()
     return treatment
@@ -264,7 +311,12 @@ def end_treatment(db: Session, owner_id: int, treatment_id: int, day: date | str
 
 
 def delete_treatment(db: Session, owner_id: int, treatment_id: int) -> None:
-    db.delete(_owned(db, Treatment, treatment_id, owner_id))
+    """Delete it, with its doses and reminders (end_treatment keeps them)."""
+    treatment = _owned(db, Treatment, treatment_id, owner_id)
+    for model in (DoseLog, DoseReminder):
+        db.query(model).filter(model.treatment_id == treatment.id).delete()
+    db.delete(treatment)
+    db.flush()
 
 
 # ---------- Ailments ----------
@@ -312,6 +364,7 @@ def end_ailment(db: Session, owner_id: int, ailment_id: int, day: date | str | N
 
 def delete_ailment(db: Session, owner_id: int, ailment_id: int) -> None:
     db.delete(_owned(db, Ailment, ailment_id, owner_id))
+    db.flush()
 
 
 # ---------- For agents (plain data) ----------
@@ -322,6 +375,7 @@ def treatment_dict(t: Treatment, today: date | None = None) -> dict:
         "start_date": t.start_date.isoformat() if t.start_date else None,
         "end_date": t.end_date.isoformat() if t.end_date else None,
         "state": treatment_state(t, today), "notes": t.notes, "private": t.private,
+        "dose_times": list(t.dose_times or []), "reminders": t.reminders,
         "written_by": t.source,
     }
 
@@ -335,3 +389,180 @@ def ailment_dict(a: Ailment, today: date | None = None) -> dict:
         "severity": a.severity, "severity_label": SEVERITY_LABELS.get(a.severity),
         "notes": a.notes, "private": a.private, "written_by": a.source,
     }
+
+
+# ---------- Doses ----------
+
+@dataclass
+class DoseSlot:
+    """One dose of the day: a dose time of a treatment (taken or not), or an extra dose taken."""
+    treatment_id: int
+    name: str
+    dose: str
+    time: str | None            # "08:00"; None for an extra dose
+    private: bool
+    log_id: int | None = None   # the DoseLog, when taken
+    taken_at: datetime | None = None  # UTC-naive, as stored
+
+    @property
+    def taken(self) -> bool:
+        return self.log_id is not None
+
+
+def is_current_on(treatment: Treatment, day: date) -> bool:
+    return treatment_state(treatment, day) == CURRENT
+
+
+def doses_for_day(db: Session, owner_id: int, day: date | None = None) -> list[DoseSlot]:
+    """
+    This person's doses of the day, by time: every dose time of their treatments
+    current that day, taken or not, then the extra doses they took.
+    """
+    day = day or local_today()
+    treatments = {t.id: t for t in db.query(Treatment).filter(Treatment.user_id == owner_id)}
+    logs = db.query(DoseLog).filter(DoseLog.user_id == owner_id, DoseLog.day == day).order_by(DoseLog.taken_at)
+    taken = {}
+    extras = []
+    for log in logs:
+        t = treatments.get(log.treatment_id)
+        if t is None:
+            continue
+        if log.slot is None or log.slot not in (t.dose_times or []):
+            extras.append(DoseSlot(t.id, t.name, t.dose, None, t.private, log.id, log.taken_at))
+        else:
+            taken[(t.id, log.slot)] = log
+
+    slots = []
+    for t in treatments.values():
+        if not is_current_on(t, day):
+            continue
+        for time in t.dose_times or []:
+            log = taken.get((t.id, time))
+            slots.append(DoseSlot(t.id, t.name, t.dose, time, t.private,
+                                  log.id if log else None, log.taken_at if log else None))
+    slots.sort(key=lambda s: (s.time, s.name.lower()))
+    return slots + extras
+
+
+def take_dose(db: Session, owner_id: int, treatment_id: int, time: str | None = None, *,
+              day: date | str | None = None, source: str = SOURCE_APP) -> DoseLog:
+    """
+    Mark a dose as taken now: the one of `time` (one of its dose times), or
+    an extra dose when `time` is None or empty. Raises ValueError.
+    """
+    treatment = _owned(db, Treatment, treatment_id, owner_id)
+    day = _date(day, "Día") or local_today()
+    if day > local_today():
+        raise ValueError("No se puede marcar una toma de un día que no ha llegado")
+    if not is_current_on(treatment, day):
+        raise ValueError(f"«{treatment.name}» no está en curso ese día")
+    slot = None
+    if time:
+        times = parse_dose_times(time)
+        if len(times) != 1:
+            raise ValueError("Marca una toma a la vez (una sola hora)")
+        slot = times[0]
+        if slot not in (treatment.dose_times or []):
+            raise ValueError(f"«{treatment.name}» no tiene una toma a las {slot}")
+        already = db.query(DoseLog.id).filter(DoseLog.treatment_id == treatment.id, DoseLog.day == day,
+                                              DoseLog.slot == slot).first()
+        if already:
+            raise ValueError(f"La toma de las {slot} ya está marcada")
+    log = DoseLog(treatment_id=treatment.id, user_id=owner_id, day=day, slot=slot,
+                  taken_at=datetime.utcnow(), source=_source(source))
+    db.add(log)
+    db.flush()
+    return log
+
+
+def untake_dose(db: Session, owner_id: int, log_id: int) -> None:
+    """Undo a dose marked by mistake."""
+    log = db.get(DoseLog, log_id)
+    if log is None or log.user_id != owner_id:
+        raise ValueError("No se encontró esa toma")
+    db.delete(log)
+    db.flush()  # the session doesn't autoflush: later queries in it must not see it
+
+
+def dose_history(db: Session, owner_id: int, treatment_id: int, days: int = 7) -> dict:
+    """
+    How the doses of one treatment went over the last `days` days (today
+    included): for each day it was current, the dose times taken and missed,
+    and the extra doses. Today's not-yet-due times aren't counted as missed.
+    """
+    treatment = _owned(db, Treatment, treatment_id, owner_id)
+    days = max(1, min(int(days), 90))
+    today = local_today()
+    first = today - timedelta(days=days - 1)
+    logs = db.query(DoseLog).filter(DoseLog.treatment_id == treatment.id, DoseLog.day >= first,
+                                    DoseLog.day <= today).all()
+    now_time = datetime.now(LOCAL_TZ).strftime("%H:%M")
+    result, expected_total, taken_total = [], 0, 0
+    for offset in range(days):
+        day = first + timedelta(days=offset)
+        if not is_current_on(treatment, day):
+            continue
+        day_logs = [log for log in logs if log.day == day]
+        taken = sorted(log.slot for log in day_logs if log.slot in (treatment.dose_times or []))
+        due = [t for t in treatment.dose_times or [] if day < today or t <= now_time]
+        missed = [t for t in due if t not in taken]
+        expected_total += len(due)
+        taken_total += len([t for t in taken if t in due])
+        result.append({"day": day.isoformat(), "taken": taken, "missed": missed,
+                       "extra_doses": len([log for log in day_logs if log.slot not in (treatment.dose_times or [])])})
+    return {"treatment": treatment.name, "dose_times": list(treatment.dose_times or []),
+            "taken": taken_total, "due": expected_total, "days": result}
+
+
+def dose_dict(slot: DoseSlot) -> dict:
+    return {
+        "treatment_id": slot.treatment_id, "name": slot.name, "dose": slot.dose, "time": slot.time,
+        "taken": slot.taken, "dose_id": slot.log_id,
+        "taken_at": (slot.taken_at.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ).strftime("%H:%M")
+                     if slot.taken_at else None),
+    }
+
+
+# ---------- Reminders ----------
+
+@dataclass
+class Reminder:
+    user_id: int
+    treatment_id: int
+    name: str
+    dose: str
+    time: str
+    private: bool
+
+
+def due_reminders(db: Session, now: datetime) -> list[Reminder]:
+    """
+    The dose reminders to send now (`now` in local time): each dose time
+    reached within REMINDER_WINDOW, of a current treatment with reminders
+    on, of an active person, not taken and not reminded yet. They're
+    recorded as sent, so each is sent once, even by two processes at once.
+    """
+    day = now.date()
+    reminders = []
+    treatments = (db.query(Treatment).join(User, User.id == Treatment.user_id)
+                  .filter(Treatment.reminders.is_(True), User.is_active.is_(True)).all())
+    for t in treatments:
+        if not t.dose_times or not is_current_on(t, day):
+            continue
+        for time in t.dose_times:
+            hour, minute = map(int, time.split(":"))
+            at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if not (at <= now < at + REMINDER_WINDOW):
+                continue
+            taken = db.query(DoseLog.id).filter(DoseLog.treatment_id == t.id, DoseLog.day == day,
+                                                DoseLog.slot == time).first()
+            if taken:
+                continue
+            try:
+                with db.begin_nested():  # a savepoint: a duplicate only undoes itself
+                    db.add(DoseReminder(treatment_id=t.id, day=day, slot=time))
+                    db.flush()
+            except IntegrityError:
+                continue  # already sent
+            reminders.append(Reminder(t.user_id, t.id, t.name, t.dose, time, t.private))
+    return reminders

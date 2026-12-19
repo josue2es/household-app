@@ -352,11 +352,50 @@ class Treatment(Base):
     source = Column(String(10), nullable=False, default=SOURCE_APP)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow)
+    # The times of day of each dose, local time, sorted: ["08:00", "20:00"].
+    # Empty: no fixed times (as needed, or described only in `schedule`).
+    dose_times = Column(JSON, nullable=False, default=list)
+    # Send a notification at each dose time, if it hasn't been taken yet.
+    reminders = Column(Boolean, nullable=False, default=True)
 
     user = relationship("User")
 
     def __repr__(self):
         return f"<Treatment {self.name} of user {self.user_id}>"
+
+
+class DoseLog(Base):
+    """
+    One dose taken. `slot` is the dose time it was for ("08:00"); None for
+    an extra dose, outside the dose times (a medicine taken as needed).
+    """
+    __tablename__ = "dose_logs"
+    __table_args__ = (
+        # A dose time is taken once a day. (Extra doses, slot None, can repeat:
+        # SQLite doesn't count NULLs as equal.)
+        UniqueConstraint("treatment_id", "day", "slot"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    treatment_id = Column(Integer, ForeignKey("treatments.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    day = Column(Date, nullable=False, index=True)    # local calendar day (LOCAL_TZ)
+    slot = Column(String(5), nullable=True)
+    taken_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    source = Column(String(10), nullable=False, default=SOURCE_APP)
+
+    def __repr__(self):
+        return f"<DoseLog treatment={self.treatment_id} {self.day} {self.slot or 'extra'}>"
+
+
+class DoseReminder(Base):
+    """A dose time that was already reminded: each one is sent once (app/services/push_service.py)."""
+    __tablename__ = "dose_reminders"
+
+    treatment_id = Column(Integer, ForeignKey("treatments.id"), primary_key=True)
+    day = Column(Date, primary_key=True)
+    slot = Column(String(5), primary_key=True)
+    sent_at = Column(DateTime, default=datetime.utcnow)
 
 
 class Ailment(Base):

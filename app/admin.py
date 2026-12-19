@@ -19,7 +19,7 @@ from sqlalchemy import func
 
 from app.database import get_db
 from app.models import (
-    ActiveShoppingItem, AgentKey, Ailment, BCRYPT_MAX_PASSWORD_BYTES, GroceryItem,
+    ActiveShoppingItem, AgentKey, Ailment, BCRYPT_MAX_PASSWORD_BYTES, DoseLog, DoseReminder, GroceryItem,
     ROLE_LABELS, ROLES, Task, Treatment, User,
 )
 from app.services.agent_key_service import create_key, list_keys, revoke_key
@@ -755,7 +755,10 @@ def delete_user() -> None:
         u = db.get(User, user["id"])
         if u:
             # Health information is nobody else's: it goes with the person.
-            for model in (Treatment, Ailment, AgentKey):
+            treatment_ids = [tid for (tid,) in db.query(Treatment.id).filter(Treatment.user_id == u.id)]
+            if treatment_ids:
+                db.query(DoseReminder).filter(DoseReminder.treatment_id.in_(treatment_ids)).delete()
+            for model in (DoseLog, Treatment, Ailment, AgentKey):
                 db.query(model).filter(model.user_id == u.id).delete()
             db.delete(u)
     print(f"\n✓ User '{user['name']}' deleted.")

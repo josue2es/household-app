@@ -1,12 +1,13 @@
 """
 Salud — each person's treatments and ailments, and what the others share.
 
-Your own entries come first, to add, change, end or delete; then those of
+Your doses of the day come first, to tick off as you take them; then your
+own entries, to add, change, end or delete; then those of
 the rest of the household that you may see (see health_service for who sees
 what). Each person's AI agent can keep their entries up to date through the
 MCP server, with a key made at the bottom of this page.
 """
-from datetime import date
+from datetime import date, datetime
 
 from nicegui import ui
 
@@ -16,9 +17,10 @@ from app.models import SOURCE_AGENT
 from app.services import health_service as hs
 from app.services.agent_key_service import create_key, list_keys, revoke_key
 from app.services.check_service import local_today
+from app.services.task_service import LOCAL_TZ
 from app.ui_helpers import (
-    confirm_dialog, empty_state, format_day, mobile_layout, pill, require_role, section_title,
-    show_error, show_success, tour_target,
+    check_circle_button, confirm_dialog, empty_state, format_day, local_time, mobile_layout, pill,
+    require_role, section_title, show_error, show_success, tour_target,
 )
 
 # How many finished entries each history shows
@@ -54,6 +56,7 @@ def _treatment_row(t, today: date) -> dict:
         "id": t.id, "name": t.name, "dose": t.dose, "schedule": t.schedule, "reason": t.reason,
         "start_date": t.start_date, "end_date": t.end_date, "notes": t.notes, "private": t.private,
         "by_agent": t.source == SOURCE_AGENT, "state": hs.treatment_state(t, today),
+        "dose_times": list(t.dose_times or []), "reminders": t.reminders,
     }
 
 
@@ -65,7 +68,7 @@ def _ailment_row(a, today: date) -> dict:
     }
 
 
-def _load(user_id: int) -> tuple[list[dict], list[dict]]:
+def _load(user_id: int) -> tuple[list[dict], list[dict], list[hs.DoseSlot]]:
     today = local_today()
     with get_db() as db:
         people = [
@@ -79,13 +82,14 @@ def _load(user_id: int) -> tuple[list[dict], list[dict]]:
         ]
         keys = [{"id": k.id, "label": k.label, "hint": k.hint, "last_used_at": k.last_used_at}
                 for k in list_keys(db, user_id)]
-    return people, keys
+        doses = hs.doses_for_day(db, user_id, today)  # plain dataclasses: safe after the session
+    return people, keys, doses
 
 
 # ---------- The page ----------
 
 def _build_page(user: dict, refresh):
-    people, keys = _load(user["id"])
+    people, keys, doses = _load(user["id"])
     me = next(p for p in people if p["is_me"])
     others = [p for p in people if not p["is_me"]]
 
@@ -94,6 +98,9 @@ def _build_page(user: dict, refresh):
     current_a = [a for a in me["ailments"] if a["current"]]
 
     with tour_target(ui.column().classes("w-full gap-3"), "health-mine"):
+        if doses:
+            _render_doses(doses, refresh)
+
         section_title("Tus tratamientos", len(current_t))
         if current_t:
             with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
@@ -165,6 +172,62 @@ def _render_person(person: dict):
         _render_history(person, None, editable=False)
 
 
+def _render_doses(doses: list[hs.DoseSlot], refresh):
+    """Today's doses: tick each one off when you take it (↶ undoes it)."""
+    now = datetime.now(LOCAL_TZ).strftime("%H:%M")
+    left = sum(1 for d in doses if d.time and not d.taken)
+    tour_target(section_title("Tus tomas de hoy", left), "health-doses")
+    with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+        for d in doses:
+            with ui.element("div").classes("hogar-row").props(f'data-dose="{d.treatment_id}-{d.time or "extra"}"'):
+                ui.label(d.time or "Extra").classes(
+                    "w-12 text-sm font-semibold " + ("text-muted" if d.taken else "")
+                )
+                with ui.column().classes("gap-0 flex-1 min-w-0"):
+                    ui.label(d.name).classes("font-medium truncate" + (" text-muted line-through" if d.taken else ""))
+                    if d.taken:
+                        ui.label(f"Tomada a las {local_time(d.taken_at)}").classes("text-xs text-positive")
+                    elif d.time <= now:  # due from its time on
+                        ui.label("Pendiente" + (f" · {d.dose}" if d.dose else "")).classes("text-xs text-warning")
+                    elif d.dose:
+                        ui.label(d.dose).classes("text-xs text-muted")
+                if d.taken:
+                    ui.button(icon="undo", on_click=lambda d=d: _untake(d, refresh)).props(
+                        "flat round dense color=subtle aria-label='Deshacer toma'"
+                    )
+                else:
+                    check_circle_button(lambda d=d: _take(d.treatment_id, d.time, refresh),
+                                        label="Marcar como tomada")
+
+
+def _take(treatment_id: int, time: str | None, refresh):
+    current = require_role()
+    if current is None:
+        return
+    try:
+        with get_db() as db:
+            hs.take_dose(db, current["id"], treatment_id, time)
+    except ValueError as e:
+        show_error(str(e))
+        return
+    ui.notify("Toma anotada", type="positive", position="top")
+    refresh()
+
+
+def _untake(d: hs.DoseSlot, refresh):
+    current = require_role()
+    if current is None:
+        return
+    try:
+        with get_db() as db:
+            hs.untake_dose(db, current["id"], d.log_id)
+    except ValueError as e:
+        show_error(str(e))
+        return
+    ui.notify("Toma quitada", type="info", position="top")
+    refresh()
+
+
 def _render_history(person: dict, refresh, *, editable: bool):
     """The finished treatments and past ailments, folded away."""
     finished_t = [t for t in person["treatments"] if t["state"] == hs.FINISHED][:HISTORY_LIMIT]
@@ -215,6 +278,10 @@ def _render_treatment(t: dict, refresh, *, editable: bool):
             details = " · ".join(x for x in (t["dose"], t["schedule"]) if x)
             if details:
                 ui.label(details).classes("text-sm")
+            if t["dose_times"] and t["state"] != hs.FINISHED:
+                with ui.row().classes("items-center gap-1 text-xs text-muted"):
+                    ui.icon("notifications_active" if t["reminders"] else "schedule", size="14px")
+                    ui.label(" · ".join(t["dose_times"]))
             extra = " · ".join(x for x in (
                 t["reason"],
                 _dates_label(t["start_date"], t["end_date"], since="Desde el", until="Hasta el"),
@@ -283,6 +350,10 @@ def _treatment_dialog(t: dict | None, refresh):
                             placeholder="Cada 8 horas, con comida").classes("w-full").props("outlined dense")
         reason = ui.input("Para qué", value=t["reason"] if t else "",
                           placeholder="Infección de garganta").classes("w-full").props("outlined dense")
+        times = ui.input("Horas de las tomas", value=", ".join(t["dose_times"]) if t else "",
+                         placeholder="08:00, 16:00, 24:00").classes("w-full").props(
+            "outlined dense hint='Separadas por comas. Vacío: sin horario fijo (si hay dolor…)'")
+        reminders = ui.checkbox("Recordarme a esas horas", value=t["reminders"] if t else True)
         start = _date_input("Desde", t["start_date"] if t else local_today())
         end = _date_input("Hasta (vacío: sin fecha de fin)", t["end_date"] if t else None)
         notes = ui.textarea("Notas", value=t["notes"] if t else "").classes("w-full").props(
@@ -292,7 +363,8 @@ def _treatment_dialog(t: dict | None, refresh):
         def fields() -> dict:
             return {"name": name.value or "", "dose": dose.value or "", "schedule": schedule.value or "",
                     "reason": reason.value or "", "start_date": start.value or None,
-                    "end_date": end.value or None, "notes": notes.value or "", "private": private.value}
+                    "end_date": end.value or None, "notes": notes.value or "", "private": private.value,
+                    "dose_times": times.value or "", "reminders": reminders.value}
 
         def save():
             if t:
@@ -308,6 +380,10 @@ def _treatment_dialog(t: dict | None, refresh):
         if t:
             with ui.row().classes("w-full gap-2 justify-between"):
                 if t["state"] == hs.CURRENT:
+                    ui.button("Anotar una toma", icon="medication", on_click=lambda: _save(
+                        lambda db, uid: hs.take_dose(db, uid, t["id"]),
+                        "Toma anotada", dialog, refresh,
+                    )).props("flat dense no-caps color=primary")
                     ui.button("Terminar hoy", icon="event_available", on_click=lambda: _save(
                         lambda db, uid: hs.end_treatment(db, uid, t["id"]),
                         "Tratamiento terminado", dialog, refresh,

@@ -219,6 +219,17 @@ def morning_reminder() -> None:
 # Checked every 5 minutes; it goes out once a day after PUSH_REMINDER_HOUR.
 nicegui_app.timer(300, lambda: run.io_bound(morning_reminder))
 
+
+def dose_reminders() -> None:
+    """Remind each person of their medicine at each dose time (see push_service.dose_reminders)."""
+    try:
+        push_service.dose_reminders(datetime.now(LOCAL_TZ))
+    except Exception:
+        logging.getLogger("household.push").exception("Dose reminders failed")
+
+
+nicegui_app.timer(60, lambda: run.io_bound(dose_reminders))
+
 # `storage_secret` is required for app.storage.user. In production set via env var.
 STORAGE_SECRET = os.environ.get("STORAGE_SECRET", "dev-secret-change-me")
 

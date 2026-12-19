@@ -41,6 +41,10 @@ class Entry:
 
 
 CHANGELOG: list[Entry] = [
+    Entry(12, date(2026, 12, 19), "Recordatorios de medicinas",
+          "En Salud, ponle a cada tratamiento las horas de sus tomas: la app te avisa a cada hora y "
+          "en «Tus tomas de hoy» marcas cada una al tomarla. Activa las notificaciones en tu menú.",
+          icon="alarm"),
     Entry(11, date(2026, 12, 19), "Salud",
           "Nueva pestaña «Salud»: anota tus tratamientos y dolencias, y mira lo que comparten los "
           "demás. Tú decides qué ve la casa, y tu asistente de IA puede anotarlo por ti con una clave.",
