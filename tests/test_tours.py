@@ -105,3 +105,31 @@ def test_a_topic_opened_from_any_page_finds_its_first_page():
         for topic in tours.topics(role):
             first = topic.steps[0]
             assert first.page or first.target == "avatar" or first.target.startswith("nav-"), topic.key
+
+
+# ---------- The housekeeper only learns about what she can do ----------
+
+# Things only admins and managers can do or see. None of them may appear in
+# the housekeeper's tours or news. (Lowercase "días libres" is fine: she sees
+# them in the week view, she just can't mark them.)
+NOT_FOR_THE_HOUSEKEEPER = [
+    "Revisión", "Estadísticas", "Usuarios", "Días libres", "Todas las tareas",
+    "Administrar", "asígna", "foto nueva", "fotos nuevas", "contraseña", "rol",
+]
+
+
+def _housekeeper_texts():
+    from app import changelog
+    for step in all_steps(ROLE_HOUSEKEEPER):
+        yield f"tour «{step.title}»", f"{step.title} {step.text} {step.missing or ''}"
+    for topic in tours.topics(ROLE_HOUSEKEEPER):
+        yield f"tema «{topic.title}»", f"{topic.title} {topic.description}"
+    for entry in changelog.entries_for(ROLE_HOUSEKEEPER):
+        yield f"novedad «{entry.title}»", f"{entry.title} {entry.text_for(ROLE_HOUSEKEEPER)}"
+
+
+def test_the_housekeeper_is_not_shown_admin_features():
+    import re
+    for where, text in _housekeeper_texts():
+        for word in NOT_FOR_THE_HOUSEKEEPER:
+            assert not re.search(rf"\b{word}", text), f"{where} menciona «{word}»"
