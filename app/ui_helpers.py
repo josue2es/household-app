@@ -16,7 +16,7 @@ from nicegui import app, context, ui
 from app import auth, theme
 from app.live import LiveView
 from app.database import get_db
-from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_LABELS
+from app.models import ROLE_ADMIN, ROLE_FAMILY, ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_LABELS
 from app.services.task_service import LOCAL_TZ, MONTH_SHORT as MONTH_NAMES, WEEKDAY_NAMES
 from app.services.check_service import (
     local_today,
@@ -36,14 +36,16 @@ NAV_ITEMS = {
     "groceries": ("shopping_cart", "Compras", "/groceries"),
     "review": ("fact_check", "Revisión", "/review"),
     "feedback": ("star_rate", "Evaluaciones", "/feedback"),
+    "health": ("medical_services", "Salud", "/health"),
     "users": ("group", "Usuarios", "/users"),
 }
 
 # Which tabs each role sees, in order. Must match the page guards in main.py.
 NAV_BY_ROLE = {
-    ROLE_ADMIN: ["tasks", "review", "groceries", "users"],
-    ROLE_MANAGER: ["review", "tasks", "groceries"],
-    ROLE_HOUSEKEEPER: ["tasks", "groceries", "feedback"],
+    ROLE_ADMIN: ["tasks", "review", "groceries", "health", "users"],
+    ROLE_MANAGER: ["review", "tasks", "groceries", "health"],
+    ROLE_HOUSEKEEPER: ["tasks", "groceries", "feedback", "health"],
+    ROLE_FAMILY: ["tasks", "groceries", "health"],
 }
 
 # Largest photo the browser will upload (phone photos are usually 2-8 MB).

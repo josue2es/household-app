@@ -11,7 +11,7 @@ import pytest
 
 from app import tours
 from app.auth import home_page
-from app.models import ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_MANAGER, ROLES
+from app.models import ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, ROLES
 from app.ui_helpers import NAV_ITEMS
 
 APP = Path(__file__).resolve().parent.parent / "app"
@@ -19,11 +19,12 @@ SOURCES = "\n".join(p.read_text() for p in [APP / "ui_helpers.py", *(APP / "page
 
 # The pages each role may open (the guards in app/main.py)
 PAGES = {
-    ROLE_HOUSEKEEPER: {"/tasks", "/groceries", "/feedback", "/help"},
+    ROLE_HOUSEKEEPER: {"/tasks", "/groceries", "/feedback", "/help", "/health"},
     ROLE_MANAGER: {"/tasks", "/tasks/new", "/tasks/all", "/groceries", "/review", "/stats",
-                   "/days-off", "/help"},
+                   "/days-off", "/help", "/health"},
     ROLE_ADMIN: {"/tasks", "/tasks/new", "/tasks/all", "/groceries", "/review", "/stats",
-                 "/days-off", "/users", "/help"},
+                 "/days-off", "/users", "/help", "/health"},
+    ROLE_FAMILY: {"/tasks", "/groceries", "/help", "/health"},
 }
 
 
@@ -107,10 +108,10 @@ def test_a_topic_opened_from_any_page_finds_its_first_page():
             assert first.page or first.target == "avatar" or first.target.startswith("nav-"), topic.key
 
 
-# ---------- The housekeeper only learns about what she can do ----------
+# ---------- The housekeeper and family members only learn about what they can do ----------
 
 # Things only admins and managers can do or see. None of them may appear in
-# the housekeeper's tours or news. (Lowercase "días libres" is fine: she sees
+# the tours or news of the housekeeper or of a family member. (Lowercase "días libres" is fine: she sees
 # them in the week view, she just can't mark them.)
 NOT_FOR_THE_HOUSEKEEPER = [
     "Revisión", "Estadísticas", "Usuarios", "Días libres", "Todas las tareas",
@@ -118,18 +119,19 @@ NOT_FOR_THE_HOUSEKEEPER = [
 ]
 
 
-def _housekeeper_texts():
+def _texts_for(role):
     from app import changelog
-    for step in all_steps(ROLE_HOUSEKEEPER):
+    for step in all_steps(role):
         yield f"tour «{step.title}»", f"{step.title} {step.text} {step.missing or ''}"
-    for topic in tours.topics(ROLE_HOUSEKEEPER):
+    for topic in tours.topics(role):
         yield f"tema «{topic.title}»", f"{topic.title} {topic.description}"
-    for entry in changelog.entries_for(ROLE_HOUSEKEEPER):
-        yield f"novedad «{entry.title}»", f"{entry.title} {entry.text_for(ROLE_HOUSEKEEPER)}"
+    for entry in changelog.entries_for(role):
+        yield f"novedad «{entry.title}»", f"{entry.title} {entry.text_for(role)}"
 
 
-def test_the_housekeeper_is_not_shown_admin_features():
+@pytest.mark.parametrize("role", [ROLE_HOUSEKEEPER, ROLE_FAMILY])
+def test_they_are_not_shown_admin_features(role):
     import re
-    for where, text in _housekeeper_texts():
+    for where, text in _texts_for(role):
         for word in NOT_FOR_THE_HOUSEKEEPER:
             assert not re.search(rf"\b{word}", text), f"{where} menciona «{word}»"

@@ -19,7 +19,7 @@ tests/test_news.py checks that ids go up and dates are valid.
 from dataclasses import dataclass
 from datetime import date
 
-from app.models import ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_MANAGER, ROLES
+from app.models import ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, ROLES
 
 EVERYONE = tuple(ROLES)
 ADMINS_AND_MANAGERS = (ROLE_ADMIN, ROLE_MANAGER)
@@ -41,6 +41,14 @@ class Entry:
 
 
 CHANGELOG: list[Entry] = [
+    Entry(11, date(2026, 12, 19), "Salud",
+          "Nueva pestaña «Salud»: anota tus tratamientos y dolencias, y mira lo que comparten los "
+          "demás. Tú decides qué ve la casa, y tu asistente de IA puede anotarlo por ti con una clave.",
+          icon="medical_services", link=("Ver cómo funciona", "/help?tour=salud")),
+    Entry(10, date(2026, 12, 19), "Cuentas para la familia",
+          "En Usuarios ya puedes crear cuentas de Familiar, para hijos y quienes viven en la casa: "
+          "ven las tareas que les asignes, las compras y Salud.",
+          icon="family_restroom", roles=(ROLE_ADMIN,)),
     Entry(9, date(2026, 12, 13), "Recorrido guiado por la app",
           "La app te enseña cómo se usa sobre las pantallas de verdad: ilumina cada botón y te "
           "explica para qué sirve. Hazlo completo o por partes desde tu menú → «Cómo usar la app».",
@@ -86,6 +94,8 @@ CHANGELOG: list[Entry] = [
                             "aparece en su lista, con la etiqueta «Para ti».",
               ROLE_HOUSEKEEPER: "Algunas tareas son solo para ti: aparecen en tu lista con la "
                                 "etiqueta «Para ti».",
+              ROLE_FAMILY: "Algunas tareas son solo para ti: aparecen en tu lista con la "
+                           "etiqueta «Para ti».",
           },
           icon="person_pin"),
 ]

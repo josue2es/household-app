@@ -25,6 +25,7 @@ from app.services.photo_service import photo_file
 from app.pages import (
     login_page, tasks_page, add_task_page, groceries_page,
     review_page, feedback_page, users_page, manage_tasks_page, days_off_page, stats_page, help_page,
+    health_page,
 )
 
 
@@ -130,6 +131,13 @@ def feedback():
     user = _page_user(ROLE_HOUSEKEEPER)
     if user:
         feedback_page.render(user)
+
+
+@ui.page("/health")
+def health():
+    user = _page_user()  # everyone: each person's own, and what the others share
+    if user:
+        health_page.render(user)
 
 
 @ui.page("/users")

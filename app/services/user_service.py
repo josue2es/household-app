@@ -1,16 +1,16 @@
 """
 User service — account management for the admin's "Usuarios" page.
 
-From the web, admins manage manager and housekeeper accounts only
+From the web, admins manage manager, housekeeper and family accounts only
 (MANAGED_ROLES). Admin accounts are managed with the Admin CLI
 (`python -m app.admin`), so nobody can lock the admins out from the web.
 """
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import User, ROLE_MANAGER, ROLE_HOUSEKEEPER, BCRYPT_MAX_PASSWORD_BYTES
+from app.models import User, ROLE_FAMILY, ROLE_MANAGER, ROLE_HOUSEKEEPER, BCRYPT_MAX_PASSWORD_BYTES
 
-MANAGED_ROLES = [ROLE_MANAGER, ROLE_HOUSEKEEPER]
+MANAGED_ROLES = [ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_FAMILY]
 
 MIN_PASSWORD_LENGTH = 6
 
@@ -34,7 +34,7 @@ def list_users(db: Session) -> list[User]:
 
 
 def create_user(db: Session, name: str, role: str, avatar_color: str, password: str) -> User:
-    """Create a manager or housekeeper account. Raises ValueError with a message for the user."""
+    """Create a manager, housekeeper or family account. Raises ValueError with a message for the user."""
     name = name.strip()
     if not name:
         raise ValueError("Escribe un nombre")

@@ -21,7 +21,7 @@ from pathlib import Path
 from nicegui import app, ui
 
 from app.auth import home_page
-from app.models import ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_MANAGER
+from app.models import ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER
 
 
 @dataclass(frozen=True)
@@ -226,11 +226,29 @@ USERS = Tour("usuarios", "Usuarios", "Crear las cuentas de la casa y cambiar sus
          "Aquí se manejan las cuentas de la casa.",
          tap=True, tap_hint="Toca «Usuarios»"),
     Step("/users", "users-add", "Crea una cuenta",
-         "Crea la cuenta del supervisor o de la ama de llaves: su nombre, su rol, un color y una "
-         "contraseña."),
+         "Crea la cuenta del supervisor, de la ama de llaves o de un familiar (hijos y quienes "
+         "viven en la casa): su nombre, su rol, un color y una contraseña."),
     Step("/users", "users-options", "Cambia una cuenta",
          "En el ⋮ de cada cuenta cambias su contraseña o su rol, o la desactivas: ya no podrá entrar, "
          "pero su historial se guarda."),
+))
+
+# ---------- Salud (everyone) ----------
+
+HEALTH = Tour("salud", "Tu salud", "Tus tratamientos y dolencias, quién los ve, y tu agente.",
+              "medical_services", (
+    Step(None, "nav-health", "Salud",
+         "Aquí llevas tus tratamientos y dolencias, y ves lo que comparten los demás de la casa.",
+         tap=True, tap_hint="Toca «Salud»"),
+    Step("/health", "health-mine", "Lo tuyo",
+         "Anota cada medicina con su dosis y cada cuánto, y lo que sientes, desde cuándo y qué tan "
+         "fuerte. Toca uno para cambiarlo, o para marcar que ya terminó: queda en tu historial."),
+    Step("/health", "health-hide", "Tú decides quién lo ve",
+         "La casa ve lo tuyo, menos lo que marques «Solo para mí» al anotarlo. Activa esto para "
+         "ocultarlo todo. Solo tú puedes cambiar lo tuyo."),
+    Step("/health", "health-agent", "Tu agente",
+         "Crea una clave para que tu asistente de IA anote aquí lo que le cuentes. Lo que él "
+         "escribe lleva la etiqueta «Agente»."),
 ))
 
 # ---------- The avatar menu (everyone) ----------
@@ -247,9 +265,10 @@ MENU = Tour("menu", "Tu menú", "Notificaciones, modo oscuro, esta guía y las n
 
 # Each role's topics, in the order of its full tour.
 TOPICS: dict[str, list[Tour]] = {
-    ROLE_HOUSEKEEPER: [TASKS, PHOTOS, WEEK, SHOPPING, FEEDBACK, MENU],
-    ROLE_MANAGER: [REVIEW, ORGANIZE, SHOPPING, STATS],
-    ROLE_ADMIN: [ORGANIZE, REVIEW_ADMIN, USERS, SHOPPING, STATS],
+    ROLE_HOUSEKEEPER: [TASKS, PHOTOS, WEEK, SHOPPING, FEEDBACK, HEALTH, MENU],
+    ROLE_MANAGER: [REVIEW, ORGANIZE, SHOPPING, HEALTH, STATS],
+    ROLE_ADMIN: [ORGANIZE, REVIEW_ADMIN, USERS, SHOPPING, HEALTH, STATS],
+    ROLE_FAMILY: [TASKS, WEEK, SHOPPING, HEALTH, MENU],
 }
 
 FULL = "completo"  # the key of the full tour

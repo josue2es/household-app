@@ -10,6 +10,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
+from sqlalchemy.sql.expression import false as sa_false
 import bcrypt
 
 from app.database import Base
@@ -23,13 +24,15 @@ BCRYPT_MAX_PASSWORD_BYTES = 72
 ROLE_ADMIN = "admin"              # sees everything, creates manager/housekeeper accounts
 ROLE_MANAGER = "manager"          # reviews the housekeeper's work
 ROLE_HOUSEKEEPER = "housekeeper"  # does the chores, proves 2 of them with a photo each day
-ROLES = [ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER]
+ROLE_FAMILY = "family"            # lives in the house (children, relatives): their own tasks, shopping, health
+ROLES = [ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_FAMILY]
 
 # How each role is called in the UI.
 ROLE_LABELS = {
     ROLE_ADMIN: "Administrador",
     ROLE_MANAGER: "Supervisor",
     ROLE_HOUSEKEEPER: "Ama de llaves",
+    ROLE_FAMILY: "Familiar",
 }
 
 
@@ -53,6 +56,9 @@ class User(Base):
     # None = they haven't seen the guide yet, so it opens on their next page
     # (see app/onboarding.py).
     news_seen = Column(Integer, nullable=True)
+    # True: only this person sees their health information (the Salud page),
+    # whatever each item says. See app/services/health_service.py.
+    health_private = Column(Boolean, nullable=False, default=False, server_default=sa_false())
 
     # Relationships — let us do `user.task_logs` to get all their completions
     task_logs = relationship("TaskLog", back_populates="user")
@@ -290,3 +296,89 @@ class ActiveShoppingItem(Base):
 
     item = relationship("GroceryItem", back_populates="shopping_entries")
     added_by = relationship("User", back_populates="shopping_additions")
+
+# ============================================================
+# AGENT KEYS  (each person's AI agent talks to the MCP server with its own key)
+# ============================================================
+class AgentKey(Base):
+    """
+    A personal key for the MCP server: whoever uses it acts as this user,
+    with this user's role (see app/services/agent_key_service.py). Only a
+    hash is kept: the key itself is shown once, when it's made.
+    """
+    __tablename__ = "agent_keys"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    label = Column(String(50), nullable=False)               # "Claude en mi teléfono"
+    key_hash = Column(String(64), nullable=False, unique=True)  # sha256 of the key, in hex
+    hint = Column(String(20), nullable=False)                # its first characters, to tell keys apart
+    created_at = Column(DateTime, default=datetime.utcnow)
+    last_used_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)             # set: the key no longer works
+
+    user = relationship("User")
+
+    def __repr__(self):
+        return f"<AgentKey {self.hint}… of user {self.user_id}>"
+
+
+# ============================================================
+# HEALTH  (the Salud page: treatments and ailments of each person)
+# ============================================================
+# Who wrote an entry: the person in the app, or their agent through the MCP server.
+SOURCE_APP = "app"
+SOURCE_AGENT = "agent"
+
+
+class Treatment(Base):
+    """
+    A medical treatment of one person: a medicine, how much and how often.
+    It's current from start_date (None: already going) to end_date (None:
+    no planned end). See app/services/health_service.py.
+    """
+    __tablename__ = "treatments"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)        # "Amoxicilina 500 mg"
+    dose = Column(String(100), nullable=False, default="")       # "1 cápsula"
+    schedule = Column(String(200), nullable=False, default="")   # "Cada 8 horas, con comida"
+    reason = Column(String(200), nullable=False, default="")     # what it's for
+    start_date = Column(Date, nullable=True)
+    end_date = Column(Date, nullable=True)
+    notes = Column(Text, nullable=False, default="")
+    private = Column(Boolean, nullable=False, default=False)     # only its owner sees it
+    source = Column(String(10), nullable=False, default=SOURCE_APP)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+    user = relationship("User")
+
+    def __repr__(self):
+        return f"<Treatment {self.name} of user {self.user_id}>"
+
+
+class Ailment(Base):
+    """
+    Something one person felt or had (a headache, the flu, back pain), from
+    started_on to ended_on (None: still going).
+    """
+    __tablename__ = "ailments"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)        # "Dolor de cabeza"
+    started_on = Column(Date, nullable=False)
+    ended_on = Column(Date, nullable=True)
+    severity = Column(Integer, nullable=True)         # 1 leve, 2 moderada, 3 fuerte; None = not said
+    notes = Column(Text, nullable=False, default="")
+    private = Column(Boolean, nullable=False, default=False)     # only its owner sees it
+    source = Column(String(10), nullable=False, default=SOURCE_APP)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+    user = relationship("User")
+
+    def __repr__(self):
+        return f"<Ailment {self.name} of user {self.user_id}>"

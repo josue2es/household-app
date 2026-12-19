@@ -19,9 +19,10 @@ from sqlalchemy import func
 
 from app.database import get_db
 from app.models import (
-    ActiveShoppingItem, BCRYPT_MAX_PASSWORD_BYTES, GroceryItem,
-    ROLE_LABELS, ROLES, Task, User,
+    ActiveShoppingItem, AgentKey, Ailment, BCRYPT_MAX_PASSWORD_BYTES, GroceryItem,
+    ROLE_LABELS, ROLES, Task, Treatment, User,
 )
+from app.services.agent_key_service import create_key, list_keys, revoke_key
 from app.services.check_service import delete_unrated_checks_of_task
 from app.services.grocery_service import CATEGORIES
 from app.services.photo_service import delete_photo
@@ -231,6 +232,7 @@ def main_menu() -> None:
             ("4", "Import grocery items from CSV", import_groceries, True),
             ("5", "Import tasks from CSV", import_tasks, True),
             ("6", "Export current data to CSV", export_data, True),
+            ("7", "Manage agent keys (MCP)", agent_keys_menu, False),
         ],
         exit_label="Exit",
         exit_message="\nGoodbye!",
@@ -265,6 +267,72 @@ def users_menu() -> None:
         ("4", "Edit user (name / color / role)", edit_user, True),
         ("5", "Delete user", delete_user, True),
     ])
+
+
+def agent_keys_menu() -> None:
+    """Each person's keys for their AI agent (see app/services/agent_key_service.py)."""
+    _run_menu("Agent Keys (MCP)", [
+        ("1", "List agent keys", list_agent_keys, True),
+        ("2", "Create a key for a user", create_agent_key, True),
+        ("3", "Revoke a key", revoke_agent_key, True),
+    ])
+
+
+# ============================================================
+# Agent keys
+# ============================================================
+def _when(moment) -> str:
+    return moment.strftime("%Y-%m-%d %H:%M") if moment else "never"
+
+
+def list_agent_keys() -> None:
+    """Print every key that still works (revoked ones are left out)."""
+    with get_db() as db:
+        rows = [
+            (k.id, k.user.name if k.user else "?", k.label, f"{k.hint}…", _when(k.created_at),
+             _when(k.last_used_at))
+            for k in list_keys(db)
+        ]
+    _print_table(
+        [("ID", 4, "<"), ("User", 16, "<"), ("Name", 26, "<"), ("Key", 14, "<"), ("Created", 17, "<"),
+         ("Last used", 0, "<")],
+        rows, "No agent keys", "key(s) in use",
+    )
+
+
+def create_agent_key() -> None:
+    """Make a key for a user's agent. It's shown once: it can't be read back later."""
+    user = pick_user("Create a key for which user?")
+    if user is None:
+        return
+    label = prompt("Name for the key (e.g. 'Claude en mi laptop')")
+    try:
+        with get_db() as db:
+            _, key = create_key(db, user["id"], label)
+    except ValueError as e:
+        print(f"\n✗ {e}")
+        return
+    print(f"\n✓ Key for {user['name']}. Copy it now: it won't be shown again.\n")
+    print(f"    {key}\n")
+    print("  The agent sends it as the header  Authorization: Bearer <key>  (SSE),")
+    print("  or in the MCP_USER_KEY environment variable (stdio).")
+
+
+def revoke_agent_key() -> None:
+    """Stop a key from working, right away."""
+    with get_db() as db:
+        keys = [{"id": k.id, "user": k.user.name if k.user else "?", "label": k.label, "hint": k.hint}
+                for k in list_keys(db)]
+    if not keys:
+        print("\n(No agent keys)")
+        return
+    key = _pick_from_list(keys, lambda idx, k: f"  {idx}. {k['user']}: {k['label']} ({k['hint']}…)",
+                          "Revoke which key?", cancel_option=True)
+    if key is None:
+        return
+    with get_db() as db:
+        revoke_key(db, key["id"])
+    print(f"\n✓ Key '{key['label']}' of {key['user']} revoked: it no longer works.")
 
 
 # ============================================================
@@ -676,8 +744,9 @@ def delete_user() -> None:
     if user is None:
         return
 
-    print(f"\n⚠ This will delete '{user['name']}' permanently.")
-    print("  Their task completion history and grocery additions will become orphan records.")
+    print(f"\n⚠ This will delete '{user['name']}' permanently, with their health information")
+    print("  and agent keys. Their task completion history and grocery additions will become")
+    print("  orphan records. (To keep everything, deactivate them from the app instead.)")
     if prompt(f"Type the username '{user['name']}' to confirm") != user["name"]:
         print("Cancelled.")
         return
@@ -685,6 +754,9 @@ def delete_user() -> None:
     with get_db() as db:
         u = db.get(User, user["id"])
         if u:
+            # Health information is nobody else's: it goes with the person.
+            for model in (Treatment, Ailment, AgentKey):
+                db.query(model).filter(model.user_id == u.id).delete()
             db.delete(u)
     print(f"\n✓ User '{user['name']}' deleted.")
 

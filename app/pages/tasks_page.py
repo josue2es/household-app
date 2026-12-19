@@ -6,7 +6,7 @@ from app.database import get_db
 from app.live import LiveView
 from app.services.push_service import notify_new_photo
 from app.services.day_off_service import days_off_between, is_day_off
-from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, Task
+from app.models import ROLE_ADMIN, ROLE_FAMILY, ROLE_MANAGER, ROLE_HOUSEKEEPER, Task
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, local_time, show_error,
     format_day, section_title, pill, check_circle_button, undo_snackbar, tour_target, confirm_dialog,
@@ -28,6 +28,7 @@ from app.services.task_service import (
     FLEXIBLE_TYPES,
     _active_tasks,
     get_tasks_for_today,
+    task_scope,
     get_flexible_urgency,
     complete_task,
     undo_task_completion,
@@ -88,16 +89,20 @@ def _build_page(user: dict, view: dict, refresh):
 
     # The housekeeper's first visit of the day draws the day's checks.
     is_housekeeper = user["role"] == ROLE_HOUSEKEEPER
+    is_family = user["role"] == ROLE_FAMILY
     if is_housekeeper:
         ensure_daily_checks(today)
 
-    # Housekeepers see their own tasks and everyone's (unassigned) ones;
-    # admins and managers see all of them, with who each one is for.
-    for_user = user["id"] if is_housekeeper else None
+    # Housekeepers see their own tasks and everyone's (unassigned) ones, family
+    # members only theirs; admins and managers see all of them, with who each
+    # one is for (task_scope).
+    for_user, only_assigned = task_scope(user)
 
     with get_db() as db:
-        checks = get_checks(db, today, KIND_PHOTO)
-        pending, completed = get_tasks_for_today(db, for_user, today, load_assignee=True, load_user=True)
+        # The photo checks are the housekeeper's work: family members don't see them.
+        checks = [] if is_family else get_checks(db, today, KIND_PHOTO)
+        pending, completed = get_tasks_for_today(db, for_user, today, load_assignee=True, load_user=True,
+                                                 only_assigned=only_assigned)
         flexible_pending = [t for t in pending if t.frequency_type in FLEXIBLE_TYPES]
         urgency = get_flexible_urgency(db, flexible_pending, today)
         day_off = is_day_off(db, today)
@@ -153,7 +158,7 @@ def _build_page(user: dict, view: dict, refresh):
     scheduled = [row for row in pending_data if row[3] in SPECIFIC_DATE_TYPES]
     flexible  = [row for row in pending_data if row[3] not in SPECIFIC_DATE_TYPES]
 
-    if day_off:
+    if day_off and not is_family:
         with ui.card().classes("w-full p-4 bg-indigo-50 border-indigo-200"):
             with ui.row().classes("items-center gap-3 no-wrap"):
                 ui.icon("beach_access", size="28px").classes("text-primary")
@@ -212,7 +217,7 @@ def _build_page(user: dict, view: dict, refresh):
                     _render_completed_row(refresh, task_name, log_id, user_name, color, completed_at)
 
     # --- Admins and managers: all the tasks, to edit or delete ---
-    if not is_housekeeper:
+    if user["role"] in (ROLE_ADMIN, ROLE_MANAGER):
         tour_target(ui.button("Administrar tareas", icon="tune",
                               on_click=lambda: ui.navigate.to("/tasks/all")).props(
             "flat color=primary"
@@ -230,11 +235,12 @@ def _build_week(user: dict):
     """The next 7 days: each day's fixed-day tasks, days off, and the flexible tasks' deadlines."""
     today = local_today()
     days = [today + timedelta(days=i) for i in range(7)]
-    for_user = user["id"] if user["role"] == ROLE_HOUSEKEEPER else None
+    for_user, only_assigned = task_scope(user)
 
     with get_db() as db:
         days_off = days_off_between(db, days[0], days[-1])
-        candidates = _active_tasks(db, for_user).options(joinedload(Task.assigned_to)).all()
+        candidates = (_active_tasks(db, for_user, only_assigned=only_assigned)
+                      .options(joinedload(Task.assigned_to)).all())
         pending, completed = get_tasks_for_today(db, for_user, today, candidates=candidates, load_user=False)
         done_today = {task.id for task, _ in completed}
 

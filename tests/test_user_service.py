@@ -57,3 +57,13 @@ def test_admins_cannot_be_changed_from_the_web(users):
             us.set_active(db, users[ROLE_ADMIN], False)
     with get_db() as db:
         assert db.get(User, users[ROLE_ADMIN]).is_active is True
+
+
+def test_admins_create_family_accounts_from_the_web():
+    from app.models import ROLE_FAMILY
+    user_id = create(role=ROLE_FAMILY)
+    with get_db() as db:
+        assert db.get(User, user_id).role == ROLE_FAMILY
+        us.set_role(db, user_id, ROLE_MANAGER)
+        us.set_role(db, user_id, ROLE_FAMILY)
+        assert db.get(User, user_id).role == ROLE_FAMILY
