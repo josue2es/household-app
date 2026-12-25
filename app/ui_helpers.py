@@ -341,8 +341,22 @@ def _nav_button(icon: str, label: str, target: str, is_active: bool, badge: int 
         ui.label(label)
 
 
-def _handle_logout():
+async def _handle_logout():
+    """
+    Log out, and stop this phone's notifications: they'd keep showing the
+    person's medicines to whoever has it. (They can turn them on again after
+    logging in.)
+    """
+    from app.services import push_service
+
     auth.logout()
+    try:
+        endpoint = await ui.run_javascript(PUSH_ENDPOINT_JS, timeout=3)
+    except TimeoutError:
+        endpoint = None  # the phone didn't answer: don't keep the person waiting
+    if endpoint:
+        with get_db() as db:
+            push_service.remove_subscription(db, endpoint)
     ui.navigate.to("/login")
 
 

@@ -304,3 +304,41 @@ def test_the_cli_offers_the_family_role(monkeypatch):
     from app.models import ROLE_FAMILY, ROLES
     feed_inputs(monkeypatch, [str(ROLES.index(ROLE_FAMILY) + 1)])
     assert admin.pick_role() == ROLE_FAMILY
+
+
+def test_a_new_user_never_gets_a_deleted_users_id(monkeypatch, users):
+    """The old phone's login and notifications point to the id: they'd be the new person's."""
+    from app.models import PushSubscription
+    from app.services import push_service, user_service
+
+    rosa = users[ROLE_HOUSEKEEPER]  # the last user: SQLite would give this id again
+    with get_db() as db:
+        push_service.save_subscription(db, rosa, {"endpoint": "https://fcm.googleapis.com/rosa",
+                                                  "keys": {"p256dh": "k", "auth": "a"}})
+    feed_inputs(monkeypatch, ["3", "Rosa"])
+    admin.delete_user()
+    with get_db() as db:
+        assert db.query(PushSubscription).count() == 0
+        assert user_service.create_user(db, "Luisa", ROLE_HOUSEKEEPER, "blue", "secret123").id > rosa
+
+    # From the CLI too
+    feed_inputs(monkeypatch, ["2", "Luisa"])  # by name: Ana, Luisa, Marta
+    admin.delete_user()
+    monkeypatch.setattr(admin, "pick_role", lambda: ROLE_HOUSEKEEPER)
+    monkeypatch.setattr(admin, "pick_color", lambda: "blue")
+    monkeypatch.setattr(admin, "pick_password", lambda: "secret123")
+    feed_inputs(monkeypatch, ["Carla"])
+    admin.create_user()
+    with get_db() as db:
+        assert db.query(User).filter(User.name == "Carla").one().id == rosa + 2
+
+
+def test_ids_of_users_deleted_by_older_versions_are_not_reused(users):
+    """They weren't remembered then, but their phone may still be subscribed."""
+    from app.services import push_service, user_service
+
+    with get_db() as db:
+        push_service.save_subscription(db, 40, {"endpoint": "https://fcm.googleapis.com/old",
+                                                "keys": {"p256dh": "k", "auth": "a"}})
+        db.flush()
+        assert user_service.next_user_id(db) == 41

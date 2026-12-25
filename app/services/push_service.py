@@ -137,10 +137,12 @@ def is_subscribed(db: Session, user_id: int, endpoint: str) -> bool:
 
 # --- Sending ---
 
-def send(user_ids: list[int], title: str, body: str, url: str = "/", tag: str | None = None) -> int:
+def send(user_ids: list[int], title: str, body: str, url: str = "/", tag: str | None = None,
+         ttl: int = TTL_SECONDS) -> int:
     """
     Send a notification to every phone of these users. Blocking (network):
     use notify() from the app. Returns how many phones it reached.
+    A phone that's off gets it when it's back, unless `ttl` seconds passed.
     """
     with get_db() as db:
         targets = [
@@ -157,7 +159,7 @@ def send(user_ids: list[int], title: str, body: str, url: str = "/", tag: str | 
     for endpoint, info in targets:
         try:
             push_fn(info, payload, vapid_private_key=_keys(), vapid_claims={"sub": _contact()},
-                    ttl=TTL_SECONDS, timeout=10)
+                    ttl=ttl, timeout=10)
             sent += 1
         except WebPushException as e:
             status = e.response.status_code if e.response is not None else None
@@ -251,5 +253,7 @@ def dose_reminders(now: datetime) -> int:
         else:
             title = f"Hora de tu medicina: {r.name}"
             body = f"{r.dose + ' · ' if r.dose else ''}toma de las {r.time}. Márcala en Salud al tomarla."
-        send([r.user_id], title, body, "/health", tag=f"dose-{r.treatment_id}-{r.time}")
+        # Too late, a reminder could lead to a dose at the wrong time: a phone
+        # that's off must not get it hours later.
+        send([r.user_id], title, body, "/health", tag=f"dose-{r.treatment_id}-{r.time}", ttl=r.seconds_left)
     return len(reminders)

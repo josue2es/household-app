@@ -533,6 +533,7 @@ class Reminder:
     dose: str
     time: str
     private: bool
+    seconds_left: int  # until REMINDER_WINDOW ends: after that, it must not arrive
 
 
 def due_reminders(db: Session, now: datetime) -> list[Reminder]:
@@ -564,5 +565,6 @@ def due_reminders(db: Session, now: datetime) -> list[Reminder]:
                     db.flush()
             except IntegrityError:
                 continue  # already sent
-            reminders.append(Reminder(t.user_id, t.id, t.name, t.dose, time, t.private))
+            reminders.append(Reminder(t.user_id, t.id, t.name, t.dose, time, t.private,
+                                      int((at + REMINDER_WINDOW - now).total_seconds())))
     return reminders

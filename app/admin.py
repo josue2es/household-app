@@ -20,7 +20,7 @@ from sqlalchemy import func
 from app.database import get_db
 from app.models import (
     ActiveShoppingItem, AgentKey, Ailment, BCRYPT_MAX_PASSWORD_BYTES, DoseLog, DoseReminder, GroceryItem,
-    ROLE_LABELS, ROLES, Task, Treatment, User,
+    PushSubscription, ROLE_LABELS, ROLES, Task, Treatment, User,
 )
 from app.services.agent_key_service import create_key, list_keys, revoke_key
 from app.services.check_service import delete_unrated_checks_of_task
@@ -30,7 +30,7 @@ from app.services.task_service import (
     FREQUENCY_LABELS, NO_VALUE_TYPES, WEEKDAY_SHORT,
     frequency_config_to_value, parse_frequency_value, remove_task,
 )
-from app.services.user_service import AVATAR_COLORS, MIN_PASSWORD_LENGTH
+from app.services.user_service import AVATAR_COLORS, MIN_PASSWORD_LENGTH, next_user_id, remember_deleted_id
 
 T = TypeVar("T")
 
@@ -688,7 +688,7 @@ def create_user() -> None:
         return
 
     with get_db() as db:
-        user = User(name=name, role=role, avatar_color=color, is_active=True)
+        user = User(id=next_user_id(db), name=name, role=role, avatar_color=color, is_active=True)
         user.set_password(password)
         db.add(user)
     print(f"\n✓ User '{name}' created successfully.")
@@ -758,8 +758,9 @@ def delete_user() -> None:
             treatment_ids = [tid for (tid,) in db.query(Treatment.id).filter(Treatment.user_id == u.id)]
             if treatment_ids:
                 db.query(DoseReminder).filter(DoseReminder.treatment_id.in_(treatment_ids)).delete()
-            for model in (DoseLog, Treatment, Ailment, AgentKey):
+            for model in (DoseLog, Treatment, Ailment, AgentKey, PushSubscription):
                 db.query(model).filter(model.user_id == u.id).delete()
+            remember_deleted_id(db, u.id)
             db.delete(u)
     print(f"\n✓ User '{user['name']}' deleted.")
 

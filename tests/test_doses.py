@@ -179,7 +179,7 @@ def test_a_private_treatment_is_reminded_without_its_name(users, monkeypatch):
     treatment(rosa, name="Sertralina 50 mg", times="08:00", private=True)
     treatment(rosa, name="Losartán 50 mg", times="08:00", dose="1 tableta")
     sent = []
-    monkeypatch.setattr(push_service, "send", lambda ids, title, body, url, tag=None: sent.append(
+    monkeypatch.setattr(push_service, "send", lambda ids, title, body, url, tag=None, ttl=None: sent.append(
         (ids, title, body, url)))
 
     assert push_service.dose_reminders(today_at(8, 0)) == 2
@@ -189,6 +189,16 @@ def test_a_private_treatment_is_reminded_without_its_name(users, monkeypatch):
     private = by_title["Hora de tu medicina"]
     assert "Sertralina" not in private[1] and "08:00" in private[1]
     assert push_service.dose_reminders(today_at(8, 5)) == 0  # once
+
+
+def test_a_reminder_expires_when_its_window_ends(users, monkeypatch):
+    """A phone that was off must not get "take your medicine" hours later."""
+    treatment(users[ROLE_HOUSEKEEPER], times="08:00, 20:00")
+    lives = []
+    monkeypatch.setattr(push_service, "send", lambda *args, ttl, **kwargs: lives.append(ttl))
+    push_service.dose_reminders(today_at(8, 0))
+    push_service.dose_reminders(today_at(20, 10))
+    assert lives == [30 * 60, 20 * 60]
 
 
 # ---------- Through the agent ----------

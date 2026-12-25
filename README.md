@@ -123,9 +123,9 @@ Hogar can alert phones even when the app is closed:
 | Managers | The housekeeper sends a proof photo | *Nueva foto para revisar — Rosa terminó «Sacar la basura»* |
 | Housekeepers | A check is rated (or a rating is edited) | *Nueva evaluación ★★★★☆ — «Sacar la basura»: comment* |
 | Housekeepers | Every morning at `PUSH_REMINDER_HOUR` (8 a.m.), except on days off | *Buenos días — Hoy tienes 6 tareas* |
-| Anyone | At each [dose time](#salud-health) of their treatments, if the dose isn't marked yet (checked every minute; skipped if more than 30 minutes late, e.g. the app was off) | *Hora de tu medicina: Losartán 50 mg — 1 tableta · toma de las 08:00*. For a private treatment, no name: *Hora de tu medicina — Tienes una toma de las 08:00* |
+| Anyone | At each [dose time](#salud-health) of their treatments, if the dose isn't marked yet (checked every minute; skipped if more than 30 minutes late, e.g. the app or the phone was off) | *Hora de tu medicina: Losartán 50 mg — 1 tableta · toma de las 08:00*. For a private treatment, no name: *Hora de tu medicina — Tienes una toma de las 08:00* |
 
-Each person turns them on **on each phone**: avatar menu → **Activar notificaciones** (the phone asks for permission and a test notification arrives). Tap it again to turn them off on that phone. Tapping a notification opens the page it's about.
+Each person turns them on **on each phone**: avatar menu → **Activar notificaciones** (the phone asks for permission and a test notification arrives). Tap it again to turn them off on that phone; logging out turns them off too. Tapping a notification opens the page it's about.
 
 Requirements: the app must be opened over **HTTPS** (see [Caddy](#https-with-caddy-and-cloudflare)); on an **iPhone**, notifications only work in the [installed app](#installing-the-app-pwa) (iOS 16.4 or later), so install it first. The app makes its own key pair on first start (`data/vapid_private.pem`, included in the [backups](#backups)); there's nothing to configure, but set `PUSH_CONTACT` to your email so the push services can reach you if something's wrong. (`app/services/push_service.py`)
 
@@ -511,7 +511,7 @@ Besides the web UI, the app runs a second server that exposes tasks, the shoppin
 | The household's shared key | `MCP_API_KEY` in `.env` | The household | Tasks and groceries, as anyone (it names the `user_name` who does each thing). No health information |
 | A person's own key (`hogar_…`) | **Salud** → *Crear una clave*, or the [Admin CLI](#agent-keys) | That person | What their role can do in the app: housekeepers and family members can't create or delete tasks, and see the tasks they see in the app. It acts only as that person (`user_name` can be left out). It reads and updates **only that person's** health information |
 
-The agent sends either one as `Authorization: Bearer <key>` (SSE mode). In stdio mode, put a personal key in the `MCP_USER_KEY` environment variable of the server's process (in the client's JSON config, under `"env"`); without it, the agent is the household.
+The agent sends either one as `Authorization: Bearer <key>` (SSE mode). In stdio mode, put a personal key in the `MCP_USER_KEY` environment variable of the server's process (in the client's JSON config, under `"env"`); without it, the agent is the household. A key that was revoked or mistyped is refused.
 
 It supports two transport modes, controlled by the `MCP_TRANSPORT` env var:
 

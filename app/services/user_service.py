@@ -8,11 +8,17 @@ From the web, admins manage manager, housekeeper and family accounts only
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import User, ROLE_FAMILY, ROLE_MANAGER, ROLE_HOUSEKEEPER, BCRYPT_MAX_PASSWORD_BYTES
+from app.models import (
+    BCRYPT_MAX_PASSWORD_BYTES, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, ActiveShoppingItem, AppState,
+    PushSubscription, TaskLog, User,
+)
 
 MANAGED_ROLES = [ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_FAMILY]
 
 MIN_PASSWORD_LENGTH = 6
+
+# app_state: the highest id of a deleted user (see next_user_id)
+LAST_DELETED_ID_KEY = "last_deleted_user_id"
 
 # Quasar avatar colors that look reasonable (also used by the Admin CLI)
 AVATAR_COLORS = ["red", "pink", "purple", "deep-purple", "indigo", "blue",
@@ -33,6 +39,30 @@ def list_users(db: Session) -> list[User]:
     return db.query(User).order_by(User.is_active.desc(), User.name).all()
 
 
+def next_user_id(db: Session) -> int:
+    """
+    An id no user ever had. SQLite would give the last user's id again after
+    they're deleted, and the new person would inherit what still points to it:
+    the old phone's login and notifications, and the history of tasks.
+    Use it wherever a user is created.
+    """
+    state = db.get(AppState, LAST_DELETED_ID_KEY)
+    used = [int(state.value) if state is not None else 0]
+    # The other tables cover users deleted before that id was remembered.
+    for column in (User.id, PushSubscription.user_id, TaskLog.user_id, ActiveShoppingItem.added_by_user_id):
+        used.append(db.query(func.max(column)).scalar() or 0)
+    return max(used) + 1
+
+
+def remember_deleted_id(db: Session, user_id: int) -> None:
+    """Call it when deleting a user, so next_user_id never gives their id to someone else."""
+    state = db.get(AppState, LAST_DELETED_ID_KEY)
+    if state is None:
+        state = AppState(key=LAST_DELETED_ID_KEY, value="0")
+        db.add(state)
+    state.value = str(max(int(state.value), user_id))
+
+
 def create_user(db: Session, name: str, role: str, avatar_color: str, password: str) -> User:
     """Create a manager, housekeeper or family account. Raises ValueError with a message for the user."""
     name = name.strip()
@@ -46,7 +76,7 @@ def create_user(db: Session, name: str, role: str, avatar_color: str, password: 
     if problem:
         raise ValueError(problem)
 
-    user = User(name=name, role=role, avatar_color=avatar_color, is_active=True)
+    user = User(id=next_user_id(db), name=name, role=role, avatar_color=avatar_color, is_active=True)
     user.set_password(password)
     db.add(user)
     db.flush()
