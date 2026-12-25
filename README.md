@@ -751,6 +751,7 @@ SQLite file: `data/household.db`
 
 | Table | Purpose |
 |---|---|
+| `households` | The homes: name, time zone and invite code. For now there is one, number 1, and nothing reads its time zone or code yet |
 | `users` | App users with bcrypt-hashed passwords, avatar colors, role, active flag, and how much of the [news](#recorrido-guiado-y-novedades) they've seen |
 | `tasks` | Task definitions (name, frequency type, frequency config as JSON) |
 | `task_logs` | Immutable completion records (task, user, timestamp) |
@@ -761,6 +762,8 @@ SQLite file: `data/household.db`
 | `app_state` | Small values kept across restarts (the day of the last morning reminder) |
 | `grocery_items` | Item catalog with purchase counts for autocomplete sorting |
 | `active_shopping_list` | Current shopping list (pending and purchased entries), with an optional note per item |
+
+Every table except `households` has a `household_id`: the home each row belongs to. The app still serves a single home, so it is always 1. Names of people and products are unique within a home, not in the whole database.
 
 Completed tasks are **never deleted** from `task_logs` — the full history is always queryable. Tasks themselves use soft-delete (`is_active = false`) to preserve the log trail.
 

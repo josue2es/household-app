@@ -62,7 +62,8 @@ def empty_database():
     init_db()
     with get_db() as db:
         for table in reversed(Base.metadata.sorted_tables):
-            db.execute(table.delete())
+            if table.name != "households":  # household 1 comes with every database (migration 0009)
+                db.execute(table.delete())
     shutil.rmtree(database.PHOTOS_DIR, ignore_errors=True)
 
 

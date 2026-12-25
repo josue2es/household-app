@@ -4,9 +4,10 @@ Database models — Python classes that map to SQLite tables.
 Each class = one table. Each class attribute = one column.
 SQLAlchemy generates the SQL for us automatically.
 """
+import secrets
 from datetime import datetime
 from sqlalchemy import (
-    Column, Integer, String, Date, DateTime, Boolean, ForeignKey, JSON, Text,
+    Column, Integer, String, Date, DateTime, Boolean, ForeignKey, Index, JSON, Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
@@ -37,13 +38,55 @@ ROLE_LABELS = {
 
 
 # ============================================================
+# HOUSEHOLDS  (each row of every other table belongs to one)
+# ============================================================
+# The household that everything belongs to for now: the app still serves a
+# single one. Migration 0009 creates it, in new databases too.
+DEFAULT_HOUSEHOLD_ID = 1
+
+
+def new_invite_code() -> str:
+    """A random code that can't be guessed, to invite people to a household."""
+    return secrets.token_urlsafe(12)
+
+
+class Household(Base):
+    """
+    A home. Only stored for now: nothing reads the time zone (the app uses
+    LOCAL_TZ, in task_service.py) or the invite code yet.
+    """
+    __tablename__ = "households"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(100), nullable=False)
+    timezone = Column(String(50), nullable=False)  # IANA name, e.g. "America/Costa_Rica"
+    invite_code = Column(String(32), nullable=False, unique=True, default=new_invite_code)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<Household {self.name}>"
+
+
+def household_column(**options) -> Column:
+    """
+    The household_id column of a table. New rows go to household 1 unless
+    told otherwise, so the code that creates them didn't have to change yet.
+    """
+    return Column(Integer, ForeignKey("households.id"), nullable=False,
+                  default=DEFAULT_HOUSEHOLD_ID, **options)
+
+
+# ============================================================
 # USERS
 # ============================================================
 class User(Base):
     __tablename__ = "users"
+    # Two households can each have an "Ana"; one household can't have two.
+    __table_args__ = (Index("ix_users_household_id_name", "household_id", "name", unique=True),)
 
     id = Column(Integer, primary_key=True)
-    name = Column(String(50), unique=True, nullable=False, index=True)
+    household_id = household_column()
+    name = Column(String(50), nullable=False)
     password_hash = Column(String(200), nullable=False)
     avatar_color = Column(String(20), default="blue")  # for UI badges
     # One of ROLES. Users that existed before roles were added became admins
@@ -94,6 +137,7 @@ class Task(Base):
     __tablename__ = "tasks"
 
     id = Column(Integer, primary_key=True)
+    household_id = household_column()
     name = Column(String(100), nullable=False)
     description = Column(Text, default="")
 
@@ -130,6 +174,7 @@ class TaskLog(Base):
     __tablename__ = "task_logs"
 
     id = Column(Integer, primary_key=True)
+    household_id = household_column()
     task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     completed_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -155,14 +200,15 @@ class TaskCheck(Base):
     """
     __tablename__ = "task_checks"
     __table_args__ = (
-        # `slot` (1, 2, ...) numbers the checks of one kind on one day. If two
+        # `slot` (1, 2, ...) numbers a household's checks of one kind on one day. If two
         # processes draw the same day at the same moment, the second insert
         # breaks this constraint and is rolled back, so a day is drawn once.
-        UniqueConstraint("day", "kind", "slot"),
+        UniqueConstraint("household_id", "day", "kind", "slot"),
         UniqueConstraint("day", "task_id"),  # never the same task twice a day
     )
 
     id = Column(Integer, primary_key=True)
+    household_id = household_column()
     day = Column(Date, nullable=False, index=True)  # local calendar day (LOCAL_TZ)
     kind = Column(String(20), nullable=False)
     slot = Column(Integer, nullable=False)
@@ -199,6 +245,7 @@ class CheckDraw(Base):
     """
     __tablename__ = "check_draws"
 
+    household_id = household_column(primary_key=True)
     day = Column(Date, primary_key=True)  # local calendar day (LOCAL_TZ)
     drawn_at = Column(DateTime, default=datetime.utcnow)
 
@@ -217,6 +264,7 @@ class DayOff(Base):
     """
     __tablename__ = "days_off"
 
+    household_id = household_column(primary_key=True)
     day = Column(Date, primary_key=True)  # local calendar day (LOCAL_TZ)
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -238,6 +286,7 @@ class PushSubscription(Base):
     __tablename__ = "push_subscriptions"
 
     id = Column(Integer, primary_key=True)
+    household_id = household_column()
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     endpoint = Column(String(500), nullable=False, unique=True)
     p256dh = Column(String(200), nullable=False)
@@ -253,6 +302,7 @@ class AppState(Base):
     """Small values the app must remember across restarts (e.g. the last reminder sent)."""
     __tablename__ = "app_state"
 
+    household_id = household_column(primary_key=True)
     key = Column(String(50), primary_key=True)
     value = Column(String(200), nullable=True)
 
@@ -262,9 +312,12 @@ class AppState(Base):
 # ============================================================
 class GroceryItem(Base):
     __tablename__ = "grocery_items"
+    # Each household has its own catalog, with its own "Leche".
+    __table_args__ = (Index("ix_grocery_items_household_id_name", "household_id", "name", unique=True),)
 
     id = Column(Integer, primary_key=True)
-    name = Column(String(100), unique=True, nullable=False, index=True)
+    household_id = household_column()
+    name = Column(String(100), nullable=False)
     category = Column(String(50), default="Food")  # Food, Groceries, House, Pet, etc.
 
     # The magic field — drives the "most-bought first" sorting
@@ -285,6 +338,7 @@ class ActiveShoppingItem(Base):
     __tablename__ = "active_shopping_list"
 
     id = Column(Integer, primary_key=True)
+    household_id = household_column()
     item_id = Column(Integer, ForeignKey("grocery_items.id"), nullable=False)
     added_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
 
@@ -309,6 +363,7 @@ class AgentKey(Base):
     __tablename__ = "agent_keys"
 
     id = Column(Integer, primary_key=True)
+    household_id = household_column()
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     label = Column(String(50), nullable=False)               # "Claude en mi teléfono"
     key_hash = Column(String(64), nullable=False, unique=True)  # sha256 of the key, in hex
@@ -340,6 +395,7 @@ class Treatment(Base):
     __tablename__ = "treatments"
 
     id = Column(Integer, primary_key=True)
+    household_id = household_column()
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     name = Column(String(100), nullable=False)        # "Amoxicilina 500 mg"
     dose = Column(String(100), nullable=False, default="")       # "1 cápsula"
@@ -377,6 +433,7 @@ class DoseLog(Base):
     )
 
     id = Column(Integer, primary_key=True)
+    household_id = household_column()
     treatment_id = Column(Integer, ForeignKey("treatments.id"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     day = Column(Date, nullable=False, index=True)    # local calendar day (LOCAL_TZ)
@@ -395,6 +452,7 @@ class DoseReminder(Base):
     treatment_id = Column(Integer, ForeignKey("treatments.id"), primary_key=True)
     day = Column(Date, primary_key=True)
     slot = Column(String(5), primary_key=True)
+    household_id = household_column()
     sent_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -406,6 +464,7 @@ class Ailment(Base):
     __tablename__ = "ailments"
 
     id = Column(Integer, primary_key=True)
+    household_id = household_column()
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     name = Column(String(100), nullable=False)        # "Dolor de cabeza"
     started_on = Column(Date, nullable=False)
