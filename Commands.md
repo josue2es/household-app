@@ -195,13 +195,19 @@ uv run python -m app.main     # restart — tables are recreated automatically
 
 ### "I want to deploy a new version to the VPS"
 
-(Once we set up the VPS in upcoming steps)
+The VPS runs the app from its folder with systemd, not Docker (see "As a systemd service" in the README):
+
 ```bash
 ssh your-vps
-cd household-app
+cd ~/household-app
+.venv/bin/python -m app.backup     # a copy of the data from before the update
 git pull
-docker compose up -d --build
+uv sync --locked --no-dev
+sudo systemctl restart household-app household-app-mcp
+systemctl status household-app household-app-mcp --no-pager   # both: active (running)
 ```
+
+Only on a machine that runs it with Docker: `git pull`, then `docker compose up -d --build`.
 
 ---
 
@@ -235,7 +241,11 @@ docker compose up -d --build
 ---
 
 ## 13. Added Admin CLI
-Run:
-docker compose exec household-app python -m app.admin
+Run, from the project folder:
+
+```bash
+uv run python -m app.admin                              # without Docker (the VPS)
+docker compose exec household-app python -m app.admin   # with Docker
+```
 
 *Last updated: as the project evolves. Add new commands as you learn them.*

@@ -501,8 +501,8 @@ def _render_agent_keys(user: dict, keys: list[dict], refresh):
             with ui.column().classes("gap-0 min-w-0"):
                 ui.label("Conectar tu agente").classes("font-medium")
                 ui.label(
-                    "Tu asistente de IA (Claude, por ejemplo) puede anotar aquí tus tratamientos y "
-                    "dolencias cuando se los cuentes. Dale una clave: con ella solo puede ver y "
+                    "Tu asistente de IA (Claude, por ejemplo) puede anotar aquí tus tratamientos, "
+                    "suplementos y dolencias cuando se los cuentes. Dale una clave: con ella solo puede ver y "
                     "cambiar lo tuyo, y hacer lo que tú puedes hacer en la app."
                 ).classes("text-xs text-muted")
         for key in keys:
