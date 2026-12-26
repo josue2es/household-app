@@ -9,7 +9,7 @@ fills it with the same data every time:
     photo tasks "Sacar la basura", "Regar plantas"; inspections
     "Barrer y trapear la sala", "Limpiar baños"
   - a grocery catalog, with Leche, Huevos, Tomates and Café on the list
-  - Leo's own task, "Ordenar tu cuarto"; Marta's treatment "Vitamina D", shared
+  - Leo's own task, "Ordenar tu cuarto"; Marta's supplement "Vitamina D", shared
 
 Run from the project root:  DATA_DIR=/some/tmp python e2e/seed.py
 """
@@ -96,7 +96,8 @@ def seed():
 
         db.add(Task(name="Ordenar tu cuarto", description="", frequency_type="daily", frequency_config={},
                     is_active=True, assigned_to_user_id=users["Leo"].id))
-        add_treatment(db, users["Marta"].id, name="Vitamina D", dose="1 cápsula", schedule="Diario")
+        add_treatment(db, users["Marta"].id, name="Vitamina D", dose="1 cápsula", schedule="Diario",
+                      kind="supplement")
 
 
 if __name__ == "__main__":

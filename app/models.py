@@ -385,10 +385,16 @@ class AgentKey(Base):
 SOURCE_APP = "app"
 SOURCE_AGENT = "agent"
 
+# What a treatment is: prescribed for an ailment, or a supplement taken daily
+# (on a nutritionist's advice or one's own choice).
+KIND_MEDICAL = "medical"
+KIND_SUPPLEMENT = "supplement"
+
 
 class Treatment(Base):
     """
-    A medical treatment of one person: a medicine, how much and how often.
+    A medical treatment or a supplement (`kind`) of one person: what they
+    take, how much and how often.
     It's current from start_date (None: already going) to end_date (None:
     no planned end). See app/services/health_service.py.
     """
@@ -397,6 +403,7 @@ class Treatment(Base):
     id = Column(Integer, primary_key=True)
     household_id = household_column()
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    kind = Column(String(12), nullable=False, default=KIND_MEDICAL)  # KIND_MEDICAL or KIND_SUPPLEMENT
     name = Column(String(100), nullable=False)        # "Amoxicilina 500 mg"
     dose = Column(String(100), nullable=False, default="")       # "1 cápsula"
     schedule = Column(String(200), nullable=False, default="")   # "Cada 8 horas, con comida"

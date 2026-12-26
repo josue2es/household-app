@@ -1,8 +1,8 @@
 """
 Salud — each person's treatments and ailments, and what the others share.
 
-Your doses of the day come first, to tick off as you take them; then your
-own entries, to add, change, end or delete; then those of
+Your doses of the day come first, to tick off as you take them (the medical
+treatments', then the supplements'); then your own entries, to add, change, end or delete; then those of
 the rest of the household that you may see (see health_service for who sees
 what). Each person's AI agent can keep their entries up to date through the
 MCP server, with a key made at the bottom of this page.
@@ -13,7 +13,7 @@ from nicegui import ui
 
 from app.database import get_db
 from app.live import LiveView
-from app.models import SOURCE_AGENT
+from app.models import KIND_MEDICAL, KIND_SUPPLEMENT, SOURCE_AGENT
 from app.services import health_service as hs
 from app.services.agent_key_service import create_key, list_keys, revoke_key
 from app.services.check_service import local_today
@@ -25,6 +25,24 @@ from app.ui_helpers import (
 
 # How many finished entries each history shows
 HISTORY_LIMIT = 20
+
+# What each kind of treatment is called on the page
+KIND_TEXTS = {
+    KIND_MEDICAL: {
+        "icon": "medication", "doses": "Tomas de hoy: tratamiento médico",
+        "title": "Tus tratamientos médicos", "add": "Agregar tratamiento", "tour": "health-add-treatment",
+        "new": "Nuevo tratamiento", "edit": "Editar tratamiento", "noun": "Tratamiento",
+        "name": "Medicina o tratamiento", "name_example": "Amoxicilina 500 mg",
+        "schedule_example": "Cada 8 horas, con comida", "reason_example": "Infección de garganta",
+    },
+    KIND_SUPPLEMENT: {
+        "icon": "spa", "doses": "Tomas de hoy: suplementos",
+        "title": "Tus suplementos", "add": "Agregar suplemento", "tour": "health-add-supplement",
+        "new": "Nuevo suplemento", "edit": "Editar suplemento", "noun": "Suplemento",
+        "name": "Suplemento", "name_example": "Vitamina D 1000 UI",
+        "schedule_example": "Cada mañana, con el desayuno", "reason_example": "Recomendado por mi nutricionista",
+    },
+}
 
 
 def render(user: dict):
@@ -53,7 +71,7 @@ def _keys_fingerprint(db, user_id: int) -> tuple:
 
 def _treatment_row(t, today: date) -> dict:
     return {
-        "id": t.id, "name": t.name, "dose": t.dose, "schedule": t.schedule, "reason": t.reason,
+        "id": t.id, "kind": t.kind, "name": t.name, "dose": t.dose, "schedule": t.schedule, "reason": t.reason,
         "start_date": t.start_date, "end_date": t.end_date, "notes": t.notes, "private": t.private,
         "by_agent": t.source == SOURCE_AGENT, "state": hs.treatment_state(t, today),
         "dose_times": list(t.dose_times or []), "reminders": t.reminders,
@@ -98,18 +116,23 @@ def _build_page(user: dict, refresh):
     current_a = [a for a in me["ailments"] if a["current"]]
 
     with tour_target(ui.column().classes("w-full gap-3"), "health-mine"):
-        if doses:
-            _render_doses(doses, refresh)
+        for kind in hs.KINDS:
+            of_kind = [d for d in doses if d.kind == kind]
+            if of_kind:
+                _render_doses(kind, of_kind, refresh)
 
-        section_title("Tus tratamientos", len(current_t))
-        if current_t:
-            with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
-                for t in current_t:
-                    _render_treatment(t, refresh, editable=True)
-        tour_target(ui.button("Agregar tratamiento", icon="add",
-                              on_click=lambda: _treatment_dialog(None, refresh)).props(
-            "outline color=primary no-caps"
-        ).classes("w-full"), "health-add-treatment")
+        for kind in hs.KINDS:
+            texts = KIND_TEXTS[kind]
+            of_kind = [t for t in current_t if t["kind"] == kind]
+            section_title(texts["title"], len(of_kind))
+            if of_kind:
+                with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+                    for t in of_kind:
+                        _render_treatment(t, refresh, editable=True)
+            tour_target(ui.button(texts["add"], icon="add",
+                                  on_click=lambda kind=kind: _treatment_dialog(None, refresh, kind)).props(
+                "outline color=primary no-caps"
+            ).classes("w-full"), texts["tour"])
 
         section_title("Tus dolencias", len(current_a))
         if current_a:
@@ -165,18 +188,18 @@ def _render_person(person: dict):
             ui.label(person["name"]).classes("font-semibold flex-1 min-w-0 hogar-wrap")
         if not current_t and not current_a:
             ui.label("Nada actual.").classes("text-sm text-muted px-4 pb-3")
-        for t in current_t:
-            _render_treatment(t, None, editable=False)
+        for t in sorted(current_t, key=lambda t: hs.KINDS.index(t["kind"])):  # medical first
+            _render_treatment(t, None, editable=False, show_kind=True)
         for a in current_a:
             _render_ailment(a, None, editable=False)
         _render_history(person, None, editable=False)
 
 
-def _render_doses(doses: list[hs.DoseSlot], refresh):
-    """Today's doses: tick each one off when you take it (↶ undoes it)."""
+def _render_doses(kind: str, doses: list[hs.DoseSlot], refresh):
+    """Today's doses of one kind: tick each one off when you take it (↶ undoes it)."""
     now = datetime.now(LOCAL_TZ).strftime("%H:%M")
     left = sum(1 for d in doses if d.time and not d.taken)
-    tour_target(section_title("Tus tomas de hoy", left), "health-doses")
+    tour_target(section_title(KIND_TEXTS[kind]["doses"], left), f"health-doses-{kind}")
     with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
         for d in doses:
             with ui.element("div").classes("hogar-row").props(f'data-dose="{d.treatment_id}-{d.time or "extra"}"'):
@@ -240,7 +263,7 @@ def _render_history(person: dict, refresh, *, editable: bool):
             "w-full hogar-flush"
         ).props("header-class='text-muted'"):
             for t in finished_t:
-                _render_treatment(t, refresh, editable=editable)
+                _render_treatment(t, refresh, editable=editable, show_kind=True)
             for a in past_a:
                 _render_ailment(a, refresh, editable=editable)
 
@@ -262,18 +285,21 @@ def _tags(entry: dict):
         pill("Agente", "info", icon="smart_toy")
 
 
-def _render_treatment(t: dict, refresh, *, editable: bool):
+def _render_treatment(t: dict, refresh, *, editable: bool, show_kind: bool = False):
+    """One treatment. show_kind: label the supplements, in lists where both kinds are together."""
     row = ui.element("div").classes("hogar-row" + (" hogar-row--tappable cursor-pointer" if editable else ""))
     if editable:
         row.on("click", lambda: _treatment_dialog(t, refresh))
     with row:
         with ui.element("div").classes("hogar-icon-badge"):
-            ui.icon("medication", size="22px")
+            ui.icon(KIND_TEXTS[t["kind"]]["icon"], size="22px")
         with ui.column().classes("gap-0 flex-1 min-w-0 hogar-wrap"):
             with ui.row().classes("items-center gap-1"):
                 ui.label(t["name"]).classes("font-medium" + (" text-muted" if t["state"] == hs.FINISHED else ""))
                 if t["state"] == hs.UPCOMING:
                     pill("Próximo", "warning")
+                if show_kind and t["kind"] == KIND_SUPPLEMENT:
+                    pill("Suplemento", "neutral")
                 _tags(t)
             details = " · ".join(x for x in (t["dose"], t["schedule"]) if x)
             if details:
@@ -339,17 +365,18 @@ def _save(change, message: str, dialog, refresh) -> None:
     refresh()
 
 
-def _treatment_dialog(t: dict | None, refresh):
+def _treatment_dialog(t: dict | None, refresh, new_kind: str = KIND_MEDICAL):
     with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
-        ui.label("Editar tratamiento" if t else "Nuevo tratamiento").classes("text-base font-semibold")
-        name = ui.input("Medicina o tratamiento", value=t["name"] if t else "",
-                        placeholder="Amoxicilina 500 mg").classes("w-full").props("outlined dense")
+        title = ui.label().classes("text-base font-semibold")
+        kind = ui.toggle({KIND_MEDICAL: "Tratamiento médico", KIND_SUPPLEMENT: "Suplemento"},
+                         value=t["kind"] if t else new_kind).props(
+            "spread no-caps unelevated rounded toggle-color=primary color=surface text-color=subtle dense"
+        ).classes("w-full hogar-toggle")
+        name = ui.input("", value=t["name"] if t else "").classes("w-full").props("outlined dense")
         dose = ui.input("Dosis", value=t["dose"] if t else "", placeholder="1 cápsula").classes(
             "w-full").props("outlined dense")
-        schedule = ui.input("Cada cuánto", value=t["schedule"] if t else "",
-                            placeholder="Cada 8 horas, con comida").classes("w-full").props("outlined dense")
-        reason = ui.input("Para qué", value=t["reason"] if t else "",
-                          placeholder="Infección de garganta").classes("w-full").props("outlined dense")
+        schedule = ui.input("Cada cuánto", value=t["schedule"] if t else "").classes("w-full").props("outlined dense")
+        reason = ui.input("Para qué", value=t["reason"] if t else "").classes("w-full").props("outlined dense")
         times = ui.input("Horas de las tomas", value=", ".join(t["dose_times"]) if t else "",
                          placeholder="08:00, 16:00, 24:00").classes("w-full").props(
             "outlined dense hint='Separadas por comas. Vacío: sin horario fijo (si hay dolor…)'")
@@ -360,24 +387,40 @@ def _treatment_dialog(t: dict | None, refresh):
             "outlined dense autogrow")
         private = ui.checkbox("Solo para mí (la casa no lo ve)", value=t["private"] if t else False)
 
+        def show_kind():
+            """The title and the examples, for the chosen kind."""
+            texts = KIND_TEXTS[kind.value]
+            title.set_text(texts["edit" if t else "new"])
+            name.props["label"] = texts["name"]
+            name.props["placeholder"] = texts["name_example"]
+            schedule.props["placeholder"] = texts["schedule_example"]
+            reason.props["placeholder"] = texts["reason_example"]
+            for field in (name, schedule, reason):
+                field.update()
+
+        show_kind()
+        kind.on_value_change(show_kind)
+
         def fields() -> dict:
-            return {"name": name.value or "", "dose": dose.value or "", "schedule": schedule.value or "",
+            return {"kind": kind.value, "name": name.value or "", "dose": dose.value or "", "schedule": schedule.value or "",
                     "reason": reason.value or "", "start_date": start.value or None,
                     "end_date": end.value or None, "notes": notes.value or "", "private": private.value,
                     "dose_times": times.value or "", "reminders": reminders.value}
 
         def save():
+            noun = KIND_TEXTS[kind.value]["noun"]
             if t:
                 _save(lambda db, uid: hs.update_treatment(db, uid, t["id"], **fields()),
-                      "Tratamiento guardado", dialog, refresh)
+                      f"{noun} guardado", dialog, refresh)
             else:
                 _save(lambda db, uid: hs.add_treatment(db, uid, **fields()),
-                      "Tratamiento agregado", dialog, refresh)
+                      f"{noun} agregado", dialog, refresh)
 
         with ui.row().classes("w-full gap-2 mt-1"):
             ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
             ui.button("Guardar", on_click=save).classes("flex-1").props("color=primary")
         if t:
+            noun = KIND_TEXTS[t["kind"]]["noun"]
             with ui.row().classes("w-full gap-2 justify-between"):
                 if t["state"] == hs.CURRENT:
                     ui.button("Anotar una toma", icon="medication", on_click=lambda: _save(
@@ -386,14 +429,14 @@ def _treatment_dialog(t: dict | None, refresh):
                     )).props("flat dense no-caps color=primary")
                     ui.button("Terminar hoy", icon="event_available", on_click=lambda: _save(
                         lambda db, uid: hs.end_treatment(db, uid, t["id"]),
-                        "Tratamiento terminado", dialog, refresh,
+                        f"{noun} terminado", dialog, refresh,
                     )).props("flat dense no-caps color=primary")
                 ui.button("Borrar", icon="delete", on_click=lambda: confirm_dialog(
-                    "¿Borrar este tratamiento?",
+                    f"¿Borrar este {noun.lower()}?",
                     "Si ya no lo tomas, mejor «Terminar hoy»: así queda en tu historial.",
                     "Borrar",
                     lambda: _save(lambda db, uid: hs.delete_treatment(db, uid, t["id"]),
-                                  "Tratamiento borrado", dialog, refresh),
+                                  f"{noun} borrado", dialog, refresh),
                 )).props("flat dense no-caps color=negative")
     dialog.on("hide", dialog.delete)
     dialog.open()

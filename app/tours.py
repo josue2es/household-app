@@ -238,10 +238,10 @@ USERS = Tour("usuarios", "Usuarios", "Crear las cuentas de la casa y cambiar sus
 HEALTH = Tour("salud", "Tu salud", "Tus tratamientos y dolencias, quién los ve, y tu agente.",
               "medical_services", (
     Step(None, "nav-health", "Salud",
-         "Aquí llevas tus tratamientos y dolencias, y ves lo que comparten los demás de la casa.",
+         "Aquí llevas tus tratamientos médicos, suplementos y dolencias, y ves lo que comparten los demás de la casa.",
          tap=True, tap_hint="Toca «Salud»"),
     Step("/health", "health-mine", "Lo tuyo",
-         "Anota cada medicina con su dosis y a qué horas la tomas: la app te avisa a cada hora y "
+         "Anota cada medicina o suplemento con su dosis y a qué horas la tomas: la app te avisa a cada hora y "
          "aquí marcas cada toma. Anota también lo que sientes. Toca uno para cambiarlo, o para "
          "marcar que ya terminó: queda en tu historial."),
     Step("/health", "health-hide", "Tú decides quién lo ve",

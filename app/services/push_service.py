@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 
 from app.database import DATA_DIR, get_db
 from app.models import (
-    DEFAULT_HOUSEHOLD_ID, ROLE_HOUSEKEEPER, ROLE_MANAGER, AppState, PushSubscription, User,
+    DEFAULT_HOUSEHOLD_ID, KIND_SUPPLEMENT, ROLE_HOUSEKEEPER, ROLE_MANAGER, AppState, PushSubscription, User,
 )
 
 log = logging.getLogger("household.push")
@@ -253,7 +253,8 @@ def dose_reminders(now: datetime) -> int:
             # The notification shows on the lock screen: don't say which medicine
             title, body = "Hora de tu medicina", f"Tienes una toma de las {r.time}. Toca para verla."
         else:
-            title = f"Hora de tu medicina: {r.name}"
+            what = "suplemento" if r.kind == KIND_SUPPLEMENT else "medicina"
+            title = f"Hora de tu {what}: {r.name}"
             body = f"{r.dose + ' · ' if r.dose else ''}toma de las {r.time}. Márcala en Salud al tomarla."
         # Too late, a reminder could lead to a dose at the wrong time: a phone
         # that's off must not get it hours later.

@@ -41,6 +41,10 @@ class Entry:
 
 
 CHANGELOG: list[Entry] = [
+    Entry(13, date(2026, 12, 26), "Suplementos aparte",
+          "En Salud, las tomas de tus tratamientos médicos van primero y las de tus suplementos "
+          "después. Para pasar algo que ya tenías a suplementos, tócalo y elige «Suplemento».",
+          icon="spa"),
     Entry(12, date(2026, 12, 19), "Recordatorios de medicinas",
           "En Salud, ponle a cada tratamiento las horas de sus tomas: la app te avisa a cada hora y "
           "en «Tus tomas de hoy» marcas cada una al tomarla. Activa las notificaciones en tu menú.",

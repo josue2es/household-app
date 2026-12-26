@@ -188,7 +188,10 @@ def test_everything_goes_to_household_1_and_nothing_is_lost():
     assert (household["id"], household["name"], household["timezone"]) == (1, "Mi casa", "Etc/GMT+6")
     assert len(household["invite_code"]) == 16
     # The same rows, with the same values, plus the household.
-    assert after == {table: [row | {"household_id": 1} for row in rows] for table, rows in before.items()}
+    expected = {table: [row | {"household_id": 1} for row in rows] for table, rows in before.items()}
+    for treatment in expected["treatments"]:
+        treatment["kind"] = "medical"  # migration 0010
+    assert after == expected
     with engine.connect() as conn:
         assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
         assert conn.execute(text("PRAGMA integrity_check")).scalar() == "ok"
