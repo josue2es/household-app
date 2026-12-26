@@ -31,7 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.models import ROLE_HOUSEKEEPER, Task, TaskCheck, CheckDraw, User
+from app.models import DEFAULT_HOUSEHOLD_ID, ROLE_HOUSEKEEPER, Task, TaskCheck, CheckDraw, User
 from app.services.day_off_service import is_day_off
 from app.services.photo_service import save_photo, delete_photo
 from app.services.task_service import (
@@ -78,7 +78,7 @@ def ensure_daily_checks(day: date | None = None) -> None:
     day = day or local_today()
     try:
         with get_db() as db:
-            if db.get(CheckDraw, day) is not None:
+            if db.get(CheckDraw, {"household_id": DEFAULT_HOUSEHOLD_ID, "day": day}) is not None:
                 return
             if db.query(TaskCheck.id).filter(TaskCheck.day == day).first():
                 # Drawn before check_draws existed: just record it.

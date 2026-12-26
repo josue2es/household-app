@@ -33,7 +33,9 @@ from urllib.parse import urlsplit
 from sqlalchemy.orm import Session
 
 from app.database import DATA_DIR, get_db
-from app.models import ROLE_HOUSEKEEPER, ROLE_MANAGER, AppState, PushSubscription, User
+from app.models import (
+    DEFAULT_HOUSEHOLD_ID, ROLE_HOUSEKEEPER, ROLE_MANAGER, AppState, PushSubscription, User,
+)
 
 log = logging.getLogger("household.push")
 
@@ -219,7 +221,7 @@ def morning_reminder(now: datetime) -> bool:
         return False
     today = now.date().isoformat()
     with get_db() as db:
-        state = db.get(AppState, REMINDER_STATE_KEY)
+        state = db.get(AppState, {"household_id": DEFAULT_HOUSEHOLD_ID, "key": REMINDER_STATE_KEY})
         if state is not None and state.value == today:
             return False  # already done today
         if state is None:

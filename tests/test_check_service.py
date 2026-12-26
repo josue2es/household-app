@@ -4,7 +4,7 @@ from datetime import timedelta
 import pytest
 
 from app.database import get_db
-from app.models import CheckDraw, TaskCheck
+from app.models import DEFAULT_HOUSEHOLD_ID, CheckDraw, TaskCheck
 from app.services import check_service as cs
 from app.services import task_service as ts
 from app.services.photo_service import photo_file, save_photo
@@ -32,7 +32,7 @@ def test_draws_two_photo_checks_and_two_inspections_once(six_daily_tasks):
     cs.ensure_daily_checks(today)  # second visit: nothing new
     assert checks_on(today) == 4
     with get_db() as db:
-        assert db.get(CheckDraw, today) is not None
+        assert db.get(CheckDraw, {"household_id": DEFAULT_HOUSEHOLD_ID, "day": today}) is not None
 
 
 def test_flexible_tasks_are_never_drawn():
@@ -45,7 +45,7 @@ def test_nothing_to_draw_tries_again_later():
     today = local_today()
     cs.ensure_daily_checks(today)
     with get_db() as db:
-        assert db.get(CheckDraw, today) is None  # not recorded: tasks may be added later
+        assert db.get(CheckDraw, {"household_id": DEFAULT_HOUSEHOLD_ID, "day": today}) is None  # not recorded: tasks may be added later
     make_task("Barrer")
     cs.ensure_daily_checks(today)
     assert checks_on(today) == 1
@@ -80,7 +80,7 @@ def test_day_drawn_before_check_draws_existed_is_recorded_not_redrawn(six_daily_
     cs.ensure_daily_checks(today)
     assert checks_on(today) == 1
     with get_db() as db:
-        assert db.get(CheckDraw, today) is not None
+        assert db.get(CheckDraw, {"household_id": DEFAULT_HOUSEHOLD_ID, "day": today}) is not None
 
 
 def test_proof_photo_completes_the_task(users):

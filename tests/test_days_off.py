@@ -2,7 +2,7 @@
 from datetime import timedelta
 
 from app.database import get_db
-from app.models import CheckDraw, TaskCheck
+from app.models import DEFAULT_HOUSEHOLD_ID, CheckDraw, TaskCheck
 from app.services import check_service as cs
 from app.services import day_off_service as ds
 from factories import local_today, make_task
@@ -17,7 +17,7 @@ def test_no_checks_are_drawn_on_a_day_off(users):
     cs.ensure_daily_checks(today)
     with get_db() as db:
         assert db.query(TaskCheck).count() == 0
-        assert db.get(CheckDraw, today) is None  # if the day off is removed, the draw still happens
+        assert db.get(CheckDraw, {"household_id": DEFAULT_HOUSEHOLD_ID, "day": today}) is None  # if the day off is removed, the draw still happens
 
     with get_db() as db:
         ds.set_days_off(db, set(), users["manager"])
