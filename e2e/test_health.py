@@ -123,3 +123,48 @@ def test_ticking_off_todays_doses(open_app, base_url):
     rosa.locator(".hogar-row", has_text="Amoxicilina 500 mg").filter(has=rosa.locator(".q-icon", has_text="chevron_right")).click()
     rosa.get_by_role("button", name="Anotar una toma").click()
     expect(rosa.locator("[data-dose$='-extra']")).to_be_visible()
+
+
+# Texts cut short, or reaching past the column they are in (over a button, or off the card)
+CUT_OFF_TEXTS = """() => [...document.querySelectorAll('.q-page .q-card .min-w-0')].flatMap(column => {
+  const edge = column.getBoundingClientRect().right + 1;
+  return [column, ...column.querySelectorAll('*')].filter(e =>
+    e.innerText && (e.getBoundingClientRect().right > edge || e.scrollWidth > e.clientWidth + 1)
+  ).map(e => e.innerText);
+})"""
+
+LONG_NAMES = """
+from app.database import get_db
+from app.models import User
+from app.services.agent_key_service import create_key
+from app.services.health_service import add_ailment, add_treatment
+words = "Amoxicilina con ácido clavulánico 875 mg / 125 mg en tabletas recubiertas"
+one_word = "Paracetamol/Clorfenamina/Fenilefrina/Dextrometorfano"
+with get_db() as db:
+    users = {u.name: u for u in db.query(User)}
+    for name in ("Rosa", "Marta"):
+        for medicine in (words, one_word):
+            add_treatment(db, users[name].id, name=medicine, dose=one_word, schedule="Cada 8 horas",
+                          reason=one_word, dose_times="00:00")
+        add_ailment(db, users[name].id, name="Otorrinolaringológicamente/inflamación/recurrente", severity=2,
+                    notes=one_word)
+    create_key(db, users["Rosa"].id, "Asistente-de-inteligencia-artificial-del-teléfono")
+    users["Marta"].name = "María Fernanda de los Ángeles Hernández-Villavicencio"
+"""
+
+
+def test_long_names_are_shown_whole(open_app, base_url):
+    import subprocess
+    import sys
+
+    from conftest import ENV, ROOT
+
+    subprocess.run([sys.executable, "-c", LONG_NAMES], env=ENV, check=True, cwd=ROOT)
+    rosa = open_app("Rosa")
+    open_page(rosa, base_url + "/health")
+    expect(rosa.locator("[data-dose]")).to_have_count(2)
+    rosa.set_viewport_size({"width": 320, "height": 700})  # a small phone
+    expect(rosa.locator(".q-page .q-card .min-w-0").first).to_be_visible()
+    assert rosa.evaluate(CUT_OFF_TEXTS) == []
+    # Nothing makes the page itself scroll sideways
+    assert rosa.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
