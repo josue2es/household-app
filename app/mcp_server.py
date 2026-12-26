@@ -69,12 +69,28 @@ mcp = MCPServer(
     "household-app",
     instructions=(
         "The household's app: chores (tasks), the shopping list, and each person's health "
-        "(treatments and ailments). The health tools work only with a person's own agent key, "
-        "and only on that person's information. When the person mentions a medicine they "
-        "started, changed or stopped, or something they feel or felt, keep their health "
-        "information up to date: read it with get_my_health first, so you update an entry "
-        "instead of adding it twice. The household can see each person's health information "
-        "unless an entry is private, or the person hides all of it: ask before sharing "
+        "(treatments, dose times and ailments). Write what you add in Spanish, the app's "
+        "language.\n\n"
+        "Keys. Each call comes with one of two kinds of key. The household's shared key acts "
+        "for the whole house: it sees every task, and complete_task and add_to_shopping_list "
+        "need user_name to say who did it. A person's own agent key (it starts with \"hogar_\"; "
+        "they make it in the app, under Salud → Conectar tu agente) always acts as that person, "
+        "with their role's permissions: leave user_name empty. With a person's key the task "
+        "tools show the tasks that person sees in the app (a family member: only the ones "
+        "assigned to them), and only admins and managers can add or delete tasks.\n\n"
+        "Health. The health tools work only with a person's own key, and only on that "
+        "person's information. When the person mentions a medicine they started, changed or "
+        "stopped, or something they feel or felt, keep their health information up to date: "
+        "read it with get_my_health first, so you update an entry instead of adding it twice. "
+        "When something stops, end it (end_treatment, end_ailment) so its history is kept; "
+        "delete only what was entered by mistake. A treatment can have dose times "
+        "(\"08:00, 20:00\"): with reminders on, the app notifies the person once at each one, "
+        "unless that dose is already marked taken. When the person says they took a dose, mark it with "
+        "log_dose, using the time from today_doses in get_my_health; undo_dose fixes a "
+        "mistake, and get_dose_history "
+        "shows how they have been taking it.\n\n"
+        "Privacy. The household can see each person's health information unless an entry is "
+        "private, or the person hides all of it (set_health_hidden). Ask before sharing "
         "something sensitive, and mark it private if they want."
     ),
 )
@@ -321,7 +337,8 @@ def add_task(
     ctx: Context | None = None,
 ) -> str:
     """
-    Create a new household task.
+    Create a new household task. With a person's own key, only admins and
+    managers can do this.
 
     Args:
         name:            Task name.
@@ -353,6 +370,7 @@ def delete_task(task_id: int, ctx: Context | None = None) -> str:
     """
     Deactivate a task so it no longer appears on the dashboard.
     The task's completion history is preserved in the database.
+    With a person's own key, only admins and managers can do this.
 
     Args:
         task_id: The id of the task to delete (use list_pending_tasks to find it).
