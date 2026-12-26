@@ -162,7 +162,7 @@ def _render_person(person: dict):
         with ui.row().classes("w-full items-center gap-3 no-wrap px-4 pt-3 pb-2"):
             with ui.avatar(color=person["color"], size="md"):
                 ui.label(person["name"][:1].upper()).classes("text-white")
-            ui.label(person["name"]).classes("font-semibold flex-1")
+            ui.label(person["name"]).classes("font-semibold flex-1 min-w-0 hogar-wrap")
         if not current_t and not current_a:
             ui.label("Nada actual.").classes("text-sm text-muted px-4 pb-3")
         for t in current_t:
@@ -183,8 +183,8 @@ def _render_doses(doses: list[hs.DoseSlot], refresh):
                 ui.label(d.time or "Extra").classes(
                     "w-12 text-sm font-semibold " + ("text-muted" if d.taken else "")
                 )
-                with ui.column().classes("gap-0 flex-1 min-w-0"):
-                    ui.label(d.name).classes("font-medium truncate" + (" text-muted line-through" if d.taken else ""))
+                with ui.column().classes("gap-0 flex-1 min-w-0 hogar-wrap"):
+                    ui.label(d.name).classes("font-medium" + (" text-muted line-through" if d.taken else ""))
                     if d.taken:
                         ui.label(f"Tomada a las {local_time(d.taken_at)}").classes("text-xs text-positive")
                     elif d.time <= now:  # due from its time on
@@ -269,7 +269,7 @@ def _render_treatment(t: dict, refresh, *, editable: bool):
     with row:
         with ui.element("div").classes("hogar-icon-badge"):
             ui.icon("medication", size="22px")
-        with ui.column().classes("gap-0 flex-1 min-w-0"):
+        with ui.column().classes("gap-0 flex-1 min-w-0 hogar-wrap"):
             with ui.row().classes("items-center gap-1"):
                 ui.label(t["name"]).classes("font-medium" + (" text-muted" if t["state"] == hs.FINISHED else ""))
                 if t["state"] == hs.UPCOMING:
@@ -299,7 +299,7 @@ def _render_ailment(a: dict, refresh, *, editable: bool):
     with row:
         with ui.element("div").classes("hogar-icon-badge"):
             ui.icon("sick", size="22px")
-        with ui.column().classes("gap-0 flex-1 min-w-0"):
+        with ui.column().classes("gap-0 flex-1 min-w-0 hogar-wrap"):
             with ui.row().classes("items-center gap-1"):
                 ui.label(a["name"]).classes("font-medium" + ("" if a["current"] else " text-muted"))
                 if a["severity"]:
@@ -465,8 +465,8 @@ def _render_agent_keys(user: dict, keys: list[dict], refresh):
         for key in keys:
             with ui.row().classes("w-full items-center gap-2 no-wrap"):
                 ui.icon("key", size="20px").classes("text-muted")
-                with ui.column().classes("gap-0 flex-1 min-w-0"):
-                    ui.label(key["label"]).classes("text-sm font-medium truncate")
+                with ui.column().classes("gap-0 flex-1 min-w-0 hogar-wrap"):
+                    ui.label(key["label"]).classes("text-sm font-medium")
                     used = (f"Usada el {format_day(key['last_used_at'].date())}" if key["last_used_at"]
                             else "Sin usar todavía")
                     ui.label(f"{key['hint']}… · {used}").classes("text-xs text-muted")

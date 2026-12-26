@@ -259,6 +259,10 @@ body {
   background: color-mix(in srgb, var(--q-primary) 6%, transparent);
 }
 
+/* ---------- Names people type: shown whole, even one very long word ---------- */
+
+.hogar-wrap { overflow-wrap: anywhere; }
+
 /* ---------- A highlighted card (selected login tile, new rating) ---------- */
 
 .hogar-highlight {
