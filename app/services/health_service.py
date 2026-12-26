@@ -9,6 +9,9 @@ Who sees what:
 - Only the owner (in the app, or their agent with their key) can add,
   change or delete their entries.
 
+A treatment is medical (prescribed for an ailment) or a supplement
+(`kind`). Both work the same way; the Salud page lists them apart.
+
 Entries come from the app or from the person's agent (`source`), so the
 Salud page can say which ones the agent wrote.
 
@@ -26,11 +29,14 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import SOURCE_AGENT, SOURCE_APP, Ailment, DoseLog, DoseReminder, Treatment, User
+from app.models import (
+    KIND_MEDICAL, KIND_SUPPLEMENT, SOURCE_AGENT, SOURCE_APP, Ailment, DoseLog, DoseReminder, Treatment, User,
+)
 from app.services.check_service import local_today
 from app.services.task_service import LOCAL_TZ
 
 SOURCES = (SOURCE_APP, SOURCE_AGENT)
+KINDS = (KIND_MEDICAL, KIND_SUPPLEMENT)  # in the order the Salud page shows them
 
 SEVERITY_LABELS = {1: "Leve", 2: "Moderada", 3: "Fuerte"}
 
@@ -203,10 +209,12 @@ def parse_dose_times(value) -> list[str]:
 def _clean_treatment(fields: dict) -> dict:
     fields = dict(fields)
     unknown = set(fields) - {"name", "dose", "schedule", "reason", "start_date", "end_date", "notes", "private",
-                             "dose_times", "reminders"}
+                             "dose_times", "reminders", "kind"}
     if unknown:
         raise ValueError(f"Campos desconocidos: {', '.join(sorted(unknown))}")
-    _text(fields, "name", TREATMENT_LIMITS["name"], "el nombre del tratamiento", required=True)
+    if "kind" in fields and fields["kind"] not in KINDS:
+        raise ValueError(f"Tipo no válido «{fields['kind']}»: usa {' o '.join(KINDS)}")
+    _text(fields, "name", TREATMENT_LIMITS["name"], "el nombre", required=True)
     for name, label in [("dose", "la dosis"), ("schedule", "cada cuánto"), ("reason", "para qué es"),
                         ("notes", "las notas")]:
         _text(fields, name, TREATMENT_LIMITS[name], label)
@@ -269,17 +277,17 @@ def _check_dates(start: date | None, end: date | None, start_label: str, end_lab
 def add_treatment(db: Session, owner_id: int, *, source: str = SOURCE_APP, **fields) -> Treatment:
     """
     A new treatment for this person. Fields: name (required), dose, schedule,
-    reason, start_date, end_date, notes, private. Raises ValueError with a
-    message for the user.
+    reason, start_date, end_date, notes, private, dose_times, reminders, kind
+    (medical by default). Raises ValueError with a message for the user.
     """
     fields = _clean_treatment(fields)
     if "name" not in fields:
-        raise ValueError("Escribe el nombre del tratamiento")
+        raise ValueError("Escribe el nombre")
     _check_dates(fields.get("start_date"), fields.get("end_date"), "El inicio", "El fin")
     now = datetime.utcnow()
     treatment = Treatment(user_id=owner_id, source=_source(source), created_at=now, updated_at=now,
                           **{"dose": "", "schedule": "", "reason": "", "notes": "", "private": False,
-                             "dose_times": [], "reminders": True, **fields})
+                             "dose_times": [], "reminders": True, "kind": KIND_MEDICAL, **fields})
     db.add(treatment)
     db.flush()
     return treatment
@@ -371,7 +379,7 @@ def delete_ailment(db: Session, owner_id: int, ailment_id: int) -> None:
 
 def treatment_dict(t: Treatment, today: date | None = None) -> dict:
     return {
-        "id": t.id, "name": t.name, "dose": t.dose, "schedule": t.schedule, "reason": t.reason,
+        "id": t.id, "kind": t.kind, "name": t.name, "dose": t.dose, "schedule": t.schedule, "reason": t.reason,
         "start_date": t.start_date.isoformat() if t.start_date else None,
         "end_date": t.end_date.isoformat() if t.end_date else None,
         "state": treatment_state(t, today), "notes": t.notes, "private": t.private,
@@ -401,6 +409,7 @@ class DoseSlot:
     dose: str
     time: str | None            # "08:00"; None for an extra dose
     private: bool
+    kind: str                   # the treatment's
     log_id: int | None = None   # the DoseLog, when taken
     taken_at: datetime | None = None  # UTC-naive, as stored
 
@@ -428,7 +437,7 @@ def doses_for_day(db: Session, owner_id: int, day: date | None = None) -> list[D
         if t is None:
             continue
         if log.slot is None or log.slot not in (t.dose_times or []):
-            extras.append(DoseSlot(t.id, t.name, t.dose, None, t.private, log.id, log.taken_at))
+            extras.append(DoseSlot(t.id, t.name, t.dose, None, t.private, t.kind, log.id, log.taken_at))
         else:
             taken[(t.id, log.slot)] = log
 
@@ -438,7 +447,7 @@ def doses_for_day(db: Session, owner_id: int, day: date | None = None) -> list[D
             continue
         for time in t.dose_times or []:
             log = taken.get((t.id, time))
-            slots.append(DoseSlot(t.id, t.name, t.dose, time, t.private,
+            slots.append(DoseSlot(t.id, t.name, t.dose, time, t.private, t.kind,
                                   log.id if log else None, log.taken_at if log else None))
     slots.sort(key=lambda s: (s.time, s.name.lower()))
     return slots + extras
@@ -516,7 +525,7 @@ def dose_history(db: Session, owner_id: int, treatment_id: int, days: int = 7) -
 
 def dose_dict(slot: DoseSlot) -> dict:
     return {
-        "treatment_id": slot.treatment_id, "name": slot.name, "dose": slot.dose, "time": slot.time,
+        "treatment_id": slot.treatment_id, "kind": slot.kind, "name": slot.name, "dose": slot.dose, "time": slot.time,
         "taken": slot.taken, "dose_id": slot.log_id,
         "taken_at": (slot.taken_at.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ).strftime("%H:%M")
                      if slot.taken_at else None),
@@ -533,6 +542,7 @@ class Reminder:
     dose: str
     time: str
     private: bool
+    kind: str
     seconds_left: int  # until REMINDER_WINDOW ends: after that, it must not arrive
 
 
@@ -565,6 +575,6 @@ def due_reminders(db: Session, now: datetime) -> list[Reminder]:
                     db.flush()
             except IntegrityError:
                 continue  # already sent
-            reminders.append(Reminder(t.user_id, t.id, t.name, t.dose, time, t.private,
+            reminders.append(Reminder(t.user_id, t.id, t.name, t.dose, time, t.private, t.kind,
                                       int((at + REMINDER_WINDOW - now).total_seconds())))
     return reminders

@@ -228,3 +228,44 @@ def test_an_agent_sets_dose_times_and_marks_doses(users):
     # The household's key gets none of it
     assert ms.log_dose(t["id"], ctx=None) == ms.NEEDS_PERSONAL_KEY
     assert ms.get_dose_history(t["id"], ctx=None) == {"error": ms.NEEDS_PERSONAL_KEY}
+
+
+# ---------- Medical treatments and supplements ----------
+
+def test_a_treatment_is_medical_unless_it_says_supplement(users):
+    rosa = users[ROLE_HOUSEKEEPER]
+    treatment(rosa, name="Amoxicilina", times="08:00")
+    vitamin = treatment(rosa, name="Vitamina D", times="08:00", kind="supplement")
+    with get_db() as db:
+        hs.take_dose(db, rosa, vitamin)  # an extra one
+        assert [(d.name, d.time, d.kind) for d in hs.doses_for_day(db, rosa)] == [
+            ("Amoxicilina", "08:00", "medical"), ("Vitamina D", "08:00", "supplement"),
+            ("Vitamina D", None, "supplement")]
+        hs.update_treatment(db, rosa, vitamin, kind="medical")  # moved to the other list
+        assert {d.kind for d in hs.doses_for_day(db, rosa)} == {"medical"}
+
+
+@pytest.mark.parametrize("kind", ["", None, "vitamina"])
+def test_a_wrong_kind_is_refused(users, kind):
+    with pytest.raises(ValueError, match="Tipo no válido"):
+        treatment(users[ROLE_HOUSEKEEPER], kind=kind)
+
+
+def test_a_supplements_reminder_says_so(users, monkeypatch):
+    treatment(users[ROLE_HOUSEKEEPER], name="Vitamina D", times="08:00", kind="supplement")
+    titles = []
+    monkeypatch.setattr(push_service, "send", lambda ids, title, *args, **kwargs: titles.append(title))
+    push_service.dose_reminders(today_at(8, 0))
+    assert titles == ["Hora de tu suplemento: Vitamina D"]
+
+
+def test_an_agent_can_note_and_move_a_supplement(users):
+    with get_db() as db:
+        key = create_key(db, users[ROLE_HOUSEKEEPER], "Agente")[1]
+    ctx = SimpleNamespace(headers={"authorization": f"Bearer {key}"})
+    ms.add_treatment("Omega 3", dose_times="08:00", kind="supplement", ctx=ctx)
+    health = ms.get_my_health(ctx)
+    assert (health["treatments"][0]["kind"], health["today_doses"][0]["kind"]) == ("supplement",) * 2
+    assert "Not saved" in ms.update_treatment(health["treatments"][0]["id"], kind="otro", ctx=ctx)
+    assert "updated" in ms.update_treatment(health["treatments"][0]["id"], kind="medical", ctx=ctx)
+    assert ms.get_my_health(ctx)["treatments"][0]["kind"] == "medical"

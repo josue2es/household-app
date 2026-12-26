@@ -125,6 +125,30 @@ def test_ticking_off_todays_doses(open_app, base_url):
     expect(rosa.locator("[data-dose$='-extra']")).to_be_visible()
 
 
+def test_supplements_are_listed_after_the_medical_treatments(open_app, base_url):
+    rosa = open_app("Rosa")
+    open_page(rosa, base_url + "/health")
+    for button, label, name in [("Agregar suplemento", "Suplemento", "Magnesio 400 mg"),
+                                ("Agregar tratamiento", "Medicina o tratamiento", "Losartán 50 mg")]:
+        rosa.get_by_role("button", name=button).click()
+        rosa.get_by_role("textbox", name=label).fill(name)
+        rosa.get_by_label("Horas de las tomas").fill("0:00")
+        rosa.get_by_role("button", name="Guardar").click()
+        expect(rosa.locator("[data-dose]", has_text=name)).to_be_visible()
+
+    medical, supplements = "Tomas de hoy: tratamiento médico", "Tomas de hoy: suplementos"
+    # Each group's title, then its doses; the medical ones first, though added last
+    order = rosa.locator(".hogar-section", has_text="Tomas de hoy").or_(rosa.locator("[data-dose]"))
+    expect(order).to_contain_text([medical, "Losartán", supplements, "Magnesio"])
+
+    # Moving one to the other kind: only the medical group is left
+    rosa.locator(".hogar-row--tappable", has_text="Magnesio").click()
+    rosa.get_by_role("button", name="Tratamiento médico").click()
+    rosa.get_by_role("button", name="Guardar").click()
+    expect(rosa.get_by_text(supplements)).to_have_count(0)
+    expect(order).to_have_count(3)
+
+
 # Texts cut short, or reaching past the column they are in (over a button, or off the card)
 CUT_OFF_TEXTS = """() => [...document.querySelectorAll('.q-page .q-card .min-w-0')].flatMap(column => {
   const edge = column.getBoundingClientRect().right + 1;

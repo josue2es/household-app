@@ -69,7 +69,7 @@ mcp = MCPServer(
     "household-app",
     instructions=(
         "The household's app: chores (tasks), the shopping list, and each person's health "
-        "(treatments, dose times and ailments). Write what you add in Spanish, the app's "
+        "(treatments, supplements, dose times and ailments). Write what you add in Spanish, the app's "
         "language.\n\n"
         "Keys. Each call comes with one of two kinds of key. The household's shared key acts "
         "for the whole house: it sees every task, and complete_task and add_to_shopping_list "
@@ -83,7 +83,9 @@ mcp = MCPServer(
         "stopped, or something they feel or felt, keep their health information up to date: "
         "read it with get_my_health first, so you update an entry instead of adding it twice. "
         "When something stops, end it (end_treatment, end_ailment) so its history is kept; "
-        "delete only what was entered by mistake. A treatment can have dose times "
+        "delete only what was entered by mistake. A treatment's kind is \"medical\" (prescribed for "
+        "an ailment) or \"supplement\" (vitamins and other daily supplements, on a nutritionist's "
+        "advice or the person's own choice): the app lists them apart. Either kind can have dose times "
         "(\"08:00, 20:00\"): with reminders on, the app notifies the person once at each one, "
         "unless that dose is already marked taken. When the person says they took a dose, mark it with "
         "log_dose, using the time from today_doses in get_my_health; undo_dose fixes a "
@@ -489,7 +491,7 @@ def get_my_health(ctx: Context | None = None) -> dict:
     Read it before adding something, to update an entry instead of adding
     it twice.
 
-    Treatment fields: id, name, dose, schedule, reason, start_date, end_date
+    Treatment fields: id, kind (medical or supplement), name, dose, schedule, reason, start_date, end_date
     (YYYY-MM-DD or null), state (current, upcoming, finished), notes, private,
     written_by (app or agent).
     dose_times: the times of day of each dose ("08:00"), reminders: whether
@@ -497,8 +499,8 @@ def get_my_health(ctx: Context | None = None) -> dict:
     Ailment fields: id, name, started_on, ended_on (null: still going),
     current, severity (1 mild, 2 moderate, 3 strong, or null), notes,
     private, written_by.
-    today_doses: today's doses, by time: treatment_id, name, dose, time (null
-    for an extra dose), taken, dose_id, taken_at (HH:MM).
+    today_doses: today's doses, by time: treatment_id, kind, name, dose, time
+    (null for an extra dose), taken, dose_id, taken_at (HH:MM).
     hidden_from_household: true when the person hides all of it from the others.
     """
     person = _person(ctx)
@@ -542,10 +544,12 @@ def add_treatment(
     private: bool = False,
     dose_times: str = "",
     reminders: bool = True,
+    kind: str = "medical",
     ctx: Context | None = None,
 ) -> str:
     """
-    Add a treatment this person takes or will take (a medicine, therapy...).
+    Add a treatment this person takes or will take (a medicine, therapy...),
+    or a supplement (kind "supplement").
 
     Args:
         name:       What it is, with its strength, e.g. "Amoxicilina 500 mg".
@@ -560,13 +564,16 @@ def add_treatment(
                     for every 8 hours. Empty when there are no fixed times (as needed).
                     Ask the person when they take it rather than guessing.
         reminders:  Notify the person at each dose time if it isn't marked taken yet.
+        kind:       "medical" for what was prescribed for an ailment; "supplement" for
+                    vitamins, minerals, protein and other supplements taken daily, on a
+                    nutritionist's advice or the person's own choice.
     Write in the person's language (the app is in Spanish).
     """
     def change(db, person):
         t = hs.add_treatment(db, person.user_id, source=SOURCE_AGENT, name=name, dose=dose,
                              schedule=schedule, reason=reason, start_date=start_date,
                              end_date=end_date, notes=notes, private=private,
-                             dose_times=dose_times, reminders=reminders)
+                             dose_times=dose_times, reminders=reminders, kind=kind)
         return f"✓ Treatment '{t.name}' added (id {t.id})."
     return _run(ctx, change)
 
@@ -584,10 +591,11 @@ def update_treatment(
     private: bool | None = None,
     dose_times: str | None = None,
     reminders: bool | None = None,
+    kind: str | None = None,
     ctx: Context | None = None,
 ) -> str:
     """
-    Change one of this person's treatments (e.g. a new dose). Only the
+    Change one of this person's treatments or supplements (e.g. a new dose). Only the
     fields you give change; give a date as "" to clear it, dose_times as ""
     to remove the fixed times.
 
@@ -599,7 +607,7 @@ def update_treatment(
         t = hs.update_treatment(db, person.user_id, treatment_id, source=SOURCE_AGENT, **_changes(
             name=name, dose=dose, schedule=schedule, reason=reason, start_date=start_date,
             end_date=end_date, notes=notes, private=private, dose_times=dose_times,
-            reminders=reminders))
+            reminders=reminders, kind=kind))
         return f"✓ Treatment '{t.name}' updated."
     return _run(ctx, change)
 
