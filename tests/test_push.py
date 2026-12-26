@@ -138,3 +138,12 @@ def test_keys_are_made_once(tmp_path, monkeypatch):
     monkeypatch.setattr(ps, "_vapid", None)  # as after a restart
     assert ps.public_key() == key
     assert len(key) == 87  # a P-256 public key, base64url
+
+
+def test_a_message_can_expire_sooner(users, monkeypatch):
+    subscribe(users["housekeeper"], 1)
+    lives = []
+    monkeypatch.setattr(ps, "webpush", lambda info, data, **kwargs: lives.append(kwargs["ttl"]))
+    ps.send([users["housekeeper"]], "Hola", "Prueba")
+    ps.send([users["housekeeper"]], "Hola", "Prueba", ttl=60)
+    assert lives == [ps.TTL_SECONDS, 60]

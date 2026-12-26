@@ -158,8 +158,9 @@ def how_to_use(tour: str | None = None):
 @nicegui_app.get("/photos/{check_id}", include_in_schema=False)
 async def task_photo(check_id: int):
     """
-    A check's photo. Photos of the house are private: only logged-in users
-    get them, and the housekeeper can't see an inspection before it's rated.
+    A check's photo. Photos of the house are private: only admins, managers
+    and the housekeeper get them (family members have no photo checks), and
+    the housekeeper can't see an inspection before it's rated.
     """
     user = auth.current_user()
     if user is None:
@@ -167,9 +168,9 @@ async def task_photo(check_id: int):
     with get_db() as db:
         check = db.get(TaskCheck, check_id)
         visible = check is not None and check.photo_path and (
-            user["role"] != ROLE_HOUSEKEEPER
-            or check.kind == KIND_PHOTO
-            or check.rating is not None
+            user["role"] in (ROLE_ADMIN, ROLE_MANAGER)
+            or (user["role"] == ROLE_HOUSEKEEPER
+                and (check.kind == KIND_PHOTO or check.rating is not None))
         )
         path = photo_file(check.photo_path) if visible else None
     if path is None:

@@ -34,6 +34,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import timezone
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_MANAGER, SOURCE_AGENT, User, Task, TaskCheck
@@ -132,11 +133,27 @@ def _bearer(ctx: Context | None) -> str | None:
     return os.getenv("MCP_USER_KEY") or None
 
 
+def _is_shared_key(key: str) -> bool:
+    shared = (os.getenv("MCP_API_KEY") or "").strip()
+    return bool(shared) and secrets.compare_digest(key.encode(), shared.encode())
+
+
 def _caller(ctx: Context | None) -> Caller:
+    """
+    Who is calling. Without a key, or with the shared one, the household.
+    A key that isn't anyone's (revoked, mistyped, or of a deactivated person)
+    is refused: taking it for the household would give it more permissions,
+    not fewer. In SSE mode BearerAuthMiddleware already refused it; in stdio
+    mode this is the only check, so every tool calls this first.
+    """
+    key = _bearer(ctx)
+    if key is None or _is_shared_key(key):
+        return HOUSEHOLD
     with get_db() as db:
-        user = user_for_key(db, _bearer(ctx))
+        user = user_for_key(db, key)
         if user is None:
-            return HOUSEHOLD
+            raise ToolError("This agent key doesn't work: it was revoked, it's mistyped, or its "
+                            "person was deactivated. Make a new one in the app (Salud → Conectar tu agente).")
         return Caller(user.id, user.name, user.role)
 
 
@@ -360,12 +377,13 @@ def delete_task(task_id: int, ctx: Context | None = None) -> str:
 # ============================================================
 
 @mcp.tool()
-def get_shopping_list() -> list[dict]:
+def get_shopping_list(ctx: Context | None = None) -> list[dict]:
     """
     Return all items currently on the shopping list (not yet purchased).
     Each item includes: entry_id, name, category, added_by.
     Use entry_id with mark_item_purchased or remove_from_shopping_list.
     """
+    _caller(ctx)  # refuses a key that no longer works
     with get_db() as db:
         entries = get_active_list(db)
         return [
@@ -402,7 +420,7 @@ def add_to_shopping_list(item_name: str, user_name: str = "", ctx: Context | Non
 
 
 @mcp.tool()
-def mark_item_purchased(entry_id: int) -> str:
+def mark_item_purchased(entry_id: int, ctx: Context | None = None) -> str:
     """
     Mark a shopping list item as purchased.
     This increments the item's purchase count (used for autocomplete sorting).
@@ -410,13 +428,14 @@ def mark_item_purchased(entry_id: int) -> str:
     Args:
         entry_id: The entry_id from get_shopping_list.
     """
+    _caller(ctx)  # refuses a key that no longer works
     with get_db() as db:
         mark_as_purchased(db, entry_id)
         return f"✓ Item (entry {entry_id}) marked as purchased."
 
 
 @mcp.tool()
-def remove_from_shopping_list(entry_id: int) -> str:
+def remove_from_shopping_list(entry_id: int, ctx: Context | None = None) -> str:
     """
     Remove an item from the shopping list without marking it as purchased.
     Use this when an item was added by mistake.
@@ -424,6 +443,7 @@ def remove_from_shopping_list(entry_id: int) -> str:
     Args:
         entry_id: The entry_id from get_shopping_list.
     """
+    _caller(ctx)  # refuses a key that no longer works
     with get_db() as db:
         remove_from_active_list(db, entry_id)
         return f"✓ Item (entry {entry_id}) removed from the shopping list."

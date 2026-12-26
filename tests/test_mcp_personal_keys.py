@@ -29,6 +29,12 @@ def family(users) -> dict[str, int]:
         return {**users, ROLE_FAMILY: leo.id}
 
 
+@pytest.fixture(autouse=True)
+def shared_key(monkeypatch):
+    """The household's shared key, as set in .env."""
+    monkeypatch.setenv("MCP_API_KEY", "shared-secret")
+
+
 def key_for(user_id: int, label: str = "Mi agente") -> str:
     with get_db() as db:
         return aks.create_key(db, user_id, label)[1]
@@ -219,3 +225,25 @@ def test_last_used_is_remembered_but_not_on_every_call(users):
     with get_db() as db:
         aks.user_for_key(db, key)
         assert db.query(AgentKey).one().last_used_at > datetime(2026, 1, 1)
+
+
+def test_a_key_that_does_not_work_is_refused_not_taken_for_the_household(family, monkeypatch):
+    """In stdio mode nothing checks the key before the tools do."""
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    leo = family[ROLE_FAMILY]
+    monkeypatch.setenv("MCP_USER_KEY", key_for(leo))
+    assert "Only admins" in ms.add_task("Barrer", "daily")
+    with get_db() as db:
+        aks.revoke_key(db, aks.list_keys(db, leo)[0].id)
+    for call in (lambda: ms.add_task("Barrer", "daily"), ms.list_pending_tasks, ms.get_my_health,
+                 ms.get_shopping_list, lambda: ms.mark_item_purchased(1),
+                 lambda: ms.remove_from_shopping_list(1)):
+        with pytest.raises(ToolError, match="doesn't work"):
+            call()
+    with get_db() as db:
+        assert db.query(Task).count() == 0
+
+
+def test_the_shared_key_is_the_household(users):
+    assert ms._caller(ctx("shared-secret")) == ms.HOUSEHOLD

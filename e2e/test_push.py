@@ -4,6 +4,8 @@ and the app really encrypts and sends them, to a fake push service run by
 the test (a browser in a test can't receive real ones).
 """
 import io
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -12,7 +14,8 @@ import pytest
 from PIL import Image
 from playwright.sync_api import expect
 
-from actions import log_in
+from actions import log_in, wait_until_connected
+from conftest import ENV, ROOT
 
 received: list[tuple[str, dict]] = []  # (path, headers) of each notification sent
 
@@ -113,3 +116,30 @@ def test_notifications_reach_the_right_phones(open_app, push_service, tmp_path):
     marta.get_by_role("button", name="Guardar evaluación").first.click()
     expect(marta.get_by_text("Evaluada")).to_be_visible()
     wait_for("/rosa", 2)
+
+
+def test_logging_out_stops_this_phones_notifications(open_app, push_service):
+    received.clear()
+    rosa = open_app()
+    rosa.context.add_init_script(fake_push_api(push_service + "/rosa-logout"))
+    rosa.reload()
+    log_in(rosa, "Rosa")
+    turn_on_notifications(rosa)
+    wait_for("/rosa-logout", 1)
+    assert endpoints() == [push_service + "/rosa-logout"]
+
+    rosa.reload()  # closes the menu
+    wait_until_connected(rosa)
+    # The fake phone forgets its subscription on reload; a real one keeps it
+    rosa.evaluate("navigator.serviceWorker.ready.then((r) => r.pushManager.subscribe({}))")
+    rosa.locator(".q-header .q-avatar").click()
+    rosa.get_by_text("Cerrar sesión").click()
+    rosa.wait_for_url("**/login")
+    assert endpoints() == []
+
+
+def endpoints() -> list[str]:
+    code = ("from app.database import get_db; from app.models import PushSubscription\n"
+            "with get_db() as db: print(*[s.endpoint for s in db.query(PushSubscription)])")
+    return subprocess.run([sys.executable, "-c", code], env=ENV, check=True, cwd=ROOT,
+                          capture_output=True, text=True).stdout.split()
