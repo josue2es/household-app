@@ -9,8 +9,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import (
-    BCRYPT_MAX_PASSWORD_BYTES, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, ActiveShoppingItem, AppState,
-    PushSubscription, TaskLog, User,
+    BCRYPT_MAX_PASSWORD_BYTES, DEFAULT_HOUSEHOLD_ID, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER,
+    ActiveShoppingItem, AppState, PushSubscription, TaskLog, User,
 )
 
 MANAGED_ROLES = [ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_FAMILY]
@@ -39,6 +39,11 @@ def list_users(db: Session) -> list[User]:
     return db.query(User).order_by(User.is_active.desc(), User.name).all()
 
 
+def _last_deleted_id(db: Session) -> AppState | None:
+    # Ids are shared by every household, so this is kept once, under household 1.
+    return db.get(AppState, {"household_id": DEFAULT_HOUSEHOLD_ID, "key": LAST_DELETED_ID_KEY})
+
+
 def next_user_id(db: Session) -> int:
     """
     An id no user ever had. SQLite would give the last user's id again after
@@ -46,7 +51,7 @@ def next_user_id(db: Session) -> int:
     the old phone's login and notifications, and the history of tasks.
     Use it wherever a user is created.
     """
-    state = db.get(AppState, LAST_DELETED_ID_KEY)
+    state = _last_deleted_id(db)
     used = [int(state.value) if state is not None else 0]
     # The other tables cover users deleted before that id was remembered.
     for column in (User.id, PushSubscription.user_id, TaskLog.user_id, ActiveShoppingItem.added_by_user_id):
@@ -56,9 +61,9 @@ def next_user_id(db: Session) -> int:
 
 def remember_deleted_id(db: Session, user_id: int) -> None:
     """Call it when deleting a user, so next_user_id never gives their id to someone else."""
-    state = db.get(AppState, LAST_DELETED_ID_KEY)
+    state = _last_deleted_id(db)
     if state is None:
-        state = AppState(key=LAST_DELETED_ID_KEY, value="0")
+        state = AppState(household_id=DEFAULT_HOUSEHOLD_ID, key=LAST_DELETED_ID_KEY, value="0")
         db.add(state)
     state.value = str(max(int(state.value), user_id))
 
