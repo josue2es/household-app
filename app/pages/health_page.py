@@ -2,7 +2,8 @@
 Salud — each person's treatments and ailments, and what the others share.
 
 Your doses of the day come first, to tick off as you take them (the medical
-treatments', then the supplements'); then your own entries, to add, change, end or delete; then those of
+treatments', then the supplements'), and those of the people in your care;
+then your own entries, to add, change, end or delete; then those of
 the rest of the household that you may see (see health_service for who sees
 what). Each person's AI agent can keep their entries up to date through the
 MCP server, with a key made at the bottom of this page.
@@ -86,13 +87,19 @@ def _ailment_row(a, today: date) -> dict:
     }
 
 
-def _load(user_id: int) -> tuple[list[dict], list[dict], list[hs.DoseSlot]]:
+def _person_option(u) -> dict:
+    return {"id": u.id, "name": u.name, "color": u.avatar_color}
+
+
+def _load(user_id: int) -> tuple[list[dict], list[dict], list[hs.DoseSlot], dict]:
+    """The people, the agent keys, your doses, and your caregivers (and who else could be one)."""
     today = local_today()
     with get_db() as db:
         people = [
             {
                 "id": p.user_id, "name": p.name, "color": p.avatar_color, "is_me": p.is_me,
-                "hides_all": p.hides_all,
+                "hides_all": p.hides_all, "in_my_care": p.in_my_care,
+                "doses": hs.care_doses_for_day(db, user_id, p.user_id, today) if p.in_my_care else [],
                 "treatments": [_treatment_row(t, today) for t in p.treatments],
                 "ailments": [_ailment_row(a, today) for a in p.ailments],
             }
@@ -101,13 +108,15 @@ def _load(user_id: int) -> tuple[list[dict], list[dict], list[hs.DoseSlot]]:
         keys = [{"id": k.id, "label": k.label, "hint": k.hint, "last_used_at": k.last_used_at}
                 for k in list_keys(db, user_id)]
         doses = hs.doses_for_day(db, user_id, today)  # plain dataclasses: safe after the session
-    return people, keys, doses
+        care = {"mine": [_person_option(u) for u in hs.caregivers_of(db, user_id)],
+                "possible": [_person_option(u) for u in hs.possible_caregivers(db, user_id)]}
+    return people, keys, doses, care
 
 
 # ---------- The page ----------
 
 def _build_page(user: dict, refresh):
-    people, keys, doses = _load(user["id"])
+    people, keys, doses, care = _load(user["id"])
     me = next(p for p in people if p["is_me"])
     others = [p for p in people if not p["is_me"]]
 
@@ -119,7 +128,12 @@ def _build_page(user: dict, refresh):
         for kind in hs.KINDS:
             of_kind = [d for d in doses if d.kind == kind]
             if of_kind:
-                _render_doses(kind, of_kind, refresh)
+                _render_doses(KIND_TEXTS[kind]["doses"], of_kind, refresh, tour=f"health-doses-{kind}")
+        for person in others:
+            if person["doses"]:
+                _render_doses(f"Tomas de hoy de {person['name']}",
+                              sorted(person["doses"], key=lambda d: hs.KINDS.index(d.kind)),  # medical first
+                              refresh, owner_id=person["id"])
 
         for kind in hs.KINDS:
             texts = KIND_TEXTS[kind]
@@ -153,7 +167,8 @@ def _build_page(user: dict, refresh):
             with ui.column().classes("gap-0 flex-1 min-w-0"):
                 ui.label("Ocultar mi información a los demás").classes("font-medium")
                 ui.label(
-                    "Ahora solo tú la ves." if me["hides_all"]
+                    ("Ahora solo la ven tú y quien te cuida." if care["mine"] else "Ahora solo tú la ves.")
+                    if me["hides_all"]
                     else "La casa ve lo tuyo, menos lo que marcas como privado."
                 ).classes("text-xs text-muted")
 
@@ -166,19 +181,69 @@ def _build_page(user: dict, refresh):
 
             ui.switch(value=me["hides_all"], on_change=toggle).props("color=primary")
 
+    _render_caregivers(care, refresh)
+
     # --- The rest of the household ---
     tour_target(section_title("La casa"), "health-others")
     if not others:
         empty_state("diversity_3", "Nadie más comparte su información de salud",
                     "Cuando alguien anote un tratamiento o una dolencia, aparecerá aquí.")
     for person in others:
-        _render_person(person)
+        _render_person(person, refresh)
 
     # --- Your agent ---
     _render_agent_keys(user, keys, refresh)
 
 
-def _render_person(person: dict):
+def _render_caregivers(care: dict, refresh):
+    """Who looks after you: only you name them."""
+    section_title("Quién te cuida", len(care["mine"]) or None)
+    with ui.card().classes("w-full p-4 gap-3"):
+        ui.label(
+            "Quien elijas ve tus tratamientos, suplementos y dolencias (aunque los ocultes a los demás), puede "
+            "marcar tus tomas y recibe un aviso si una pasa 30 minutos sin marcar. No ve lo que marcas "
+            "«Solo para mí» ni puede cambiar lo que anotas."
+        ).classes("text-xs text-muted")
+        for c in care["mine"]:
+            with ui.row().classes("w-full items-center gap-3 no-wrap").props(f'data-caregiver="{c["id"]}"'):
+                with ui.avatar(color=c["color"], size="sm"):
+                    ui.label(c["name"][:1].upper()).classes("text-white")
+                ui.label(c["name"]).classes("text-sm font-medium flex-1 min-w-0 hogar-wrap")
+                ui.button(icon="close", on_click=lambda c=c: confirm_dialog(
+                    f"¿Quitar a {c['name']}?",
+                    "Deja de ver tus tomas y de recibir avisos ahora mismo.", "Quitar",
+                    lambda: _save(lambda db, uid: hs.remove_caregiver(db, uid, c["id"], by=uid),
+                                  f"{c['name']} ya no te cuida", None, refresh),
+                )).props("flat round dense color=subtle aria-label='Quitar cuidador'")
+        if care["possible"]:
+            ui.button("Elegir quién me cuida", icon="add",
+                      on_click=lambda: _caregiver_dialog(care["possible"], refresh)).props(
+                "flat no-caps color=primary").classes("self-start -ml-2")
+
+
+def _caregiver_dialog(possible: list[dict], refresh):
+    names = {p["id"]: p["name"] for p in possible}
+    with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
+        ui.label("¿Quién te cuida?").classes("text-base font-semibold")
+        chosen = ui.select(names, label="Persona").classes("w-full").props("outlined dense")
+        ui.label("Verá tu información de salud y podrá marcar tus tomas. Puedes quitarlo cuando quieras.").classes(
+            "text-xs text-muted")
+
+        def save():
+            if chosen.value is None:
+                show_error("Elige a una persona")
+                return
+            _save(lambda db, uid: hs.add_caregiver(db, uid, chosen.value),
+                  f"{names[chosen.value]} ahora te cuida", dialog, refresh)
+
+        with ui.row().classes("w-full gap-2 mt-1"):
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
+            ui.button("Guardar", on_click=save).classes("flex-1").props("color=primary")
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
+def _render_person(person: dict, refresh):
     current_t = [t for t in person["treatments"] if t["state"] != hs.FINISHED]
     current_a = [a for a in person["ailments"] if a["current"]]
     with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
@@ -186,20 +251,42 @@ def _render_person(person: dict):
             with ui.avatar(color=person["color"], size="md"):
                 ui.label(person["name"][:1].upper()).classes("text-white")
             ui.label(person["name"]).classes("font-semibold flex-1 min-w-0 hogar-wrap")
+            if person["in_my_care"]:
+                pill("A tu cuidado", "info", icon="volunteer_activism")
         if not current_t and not current_a:
             ui.label("Nada actual.").classes("text-sm text-muted px-4 pb-3")
         for t in sorted(current_t, key=lambda t: hs.KINDS.index(t["kind"])):  # medical first
-            _render_treatment(t, None, editable=False, show_kind=True)
+            on_extra = None
+            if person["in_my_care"] and t["state"] == hs.CURRENT:
+                def on_extra(t=t):
+                    confirm_dialog(f"¿Anotar una toma de {t['name']}?",
+                                   f"Queda como una toma extra de {person['name']}, a esta hora.", "Anotar",
+                                   lambda: _take(t["id"], None, refresh, person["id"]), confirm_color="primary")
+            _render_treatment(t, None, editable=False, show_kind=True, on_extra=on_extra)
         for a in current_a:
             _render_ailment(a, None, editable=False)
         _render_history(person, None, editable=False)
+        if person["in_my_care"]:
+            ui.button("Dejar de cuidar", icon="person_remove", on_click=lambda: confirm_dialog(
+                f"¿Dejar de cuidar a {person['name']}?",
+                "Dejas de ver sus tomas y de recibir avisos. Para volver, tiene que elegirte de nuevo.",
+                "Dejar de cuidar",
+                lambda: _save(lambda db, uid: hs.remove_caregiver(db, person["id"], uid, by=uid),
+                              f"Ya no cuidas a {person['name']}", None, refresh),
+            )).props("flat dense no-caps color=subtle").classes("self-start mx-3 mb-2")
 
 
-def _render_doses(kind: str, doses: list[hs.DoseSlot], refresh):
-    """Today's doses of one kind: tick each one off when you take it (↶ undoes it)."""
+def _render_doses(title: str, doses: list[hs.DoseSlot], refresh, *, owner_id: int | None = None,
+                  tour: str | None = None):
+    """
+    A list of today's doses: tick each one off when it's taken (↶ undoes it).
+    owner_id: whose they are, when it's someone in your care.
+    """
     now = datetime.now(LOCAL_TZ).strftime("%H:%M")
     left = sum(1 for d in doses if d.time and not d.taken)
-    tour_target(section_title(KIND_TEXTS[kind]["doses"], left), f"health-doses-{kind}")
+    heading = section_title(title, left)
+    if tour:
+        tour_target(heading, tour)
     with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
         for d in doses:
             with ui.element("div").classes("hogar-row").props(f'data-dose="{d.treatment_id}-{d.time or "extra"}"'):
@@ -209,27 +296,29 @@ def _render_doses(kind: str, doses: list[hs.DoseSlot], refresh):
                 with ui.column().classes("gap-0 flex-1 min-w-0 hogar-wrap"):
                     ui.label(d.name).classes("font-medium" + (" text-muted line-through" if d.taken else ""))
                     if d.taken:
-                        ui.label(f"Tomada a las {local_time(d.taken_at)}").classes("text-xs text-positive")
+                        by = f" · la marcó {d.marked_by}" if d.marked_by else ""
+                        ui.label(f"Tomada a las {local_time(d.taken_at)}{by}").classes("text-xs text-positive")
                     elif d.time <= now:  # due from its time on
                         ui.label("Pendiente" + (f" · {d.dose}" if d.dose else "")).classes("text-xs text-warning")
                     elif d.dose:
                         ui.label(d.dose).classes("text-xs text-muted")
                 if d.taken:
-                    ui.button(icon="undo", on_click=lambda d=d: _untake(d, refresh)).props(
+                    ui.button(icon="undo", on_click=lambda d=d: _untake(d, refresh, owner_id)).props(
                         "flat round dense color=subtle aria-label='Deshacer toma'"
                     )
                 else:
-                    check_circle_button(lambda d=d: _take(d.treatment_id, d.time, refresh),
+                    check_circle_button(lambda d=d: _take(d.treatment_id, d.time, refresh, owner_id),
                                         label="Marcar como tomada")
 
 
-def _take(treatment_id: int, time: str | None, refresh):
+def _take(treatment_id: int, time: str | None, refresh, owner_id: int | None = None):
+    """Mark a dose: yours, or that of someone in your care (owner_id)."""
     current = require_role()
     if current is None:
         return
     try:
         with get_db() as db:
-            hs.take_dose(db, current["id"], treatment_id, time)
+            hs.take_dose(db, owner_id or current["id"], treatment_id, time, by=current["id"])
     except ValueError as e:
         show_error(str(e))
         return
@@ -237,13 +326,13 @@ def _take(treatment_id: int, time: str | None, refresh):
     refresh()
 
 
-def _untake(d: hs.DoseSlot, refresh):
+def _untake(d: hs.DoseSlot, refresh, owner_id: int | None = None):
     current = require_role()
     if current is None:
         return
     try:
         with get_db() as db:
-            hs.untake_dose(db, current["id"], d.log_id)
+            hs.untake_dose(db, owner_id or current["id"], d.log_id, by=current["id"])
     except ValueError as e:
         show_error(str(e))
         return
@@ -285,8 +374,11 @@ def _tags(entry: dict):
         pill("Agente", "info", icon="smart_toy")
 
 
-def _render_treatment(t: dict, refresh, *, editable: bool, show_kind: bool = False):
-    """One treatment. show_kind: label the supplements, in lists where both kinds are together."""
+def _render_treatment(t: dict, refresh, *, editable: bool, show_kind: bool = False, on_extra=None):
+    """
+    One treatment. show_kind: label the supplements, in lists where both kinds
+    are together. on_extra: a button to note an extra dose (for a caregiver).
+    """
     row = ui.element("div").classes("hogar-row" + (" hogar-row--tappable cursor-pointer" if editable else ""))
     if editable:
         row.on("click", lambda: _treatment_dialog(t, refresh))
@@ -314,6 +406,9 @@ def _render_treatment(t: dict, refresh, *, editable: bool, show_kind: bool = Fal
             ) if x)
             if extra:
                 ui.label(extra).classes("text-xs text-muted")
+        if on_extra:
+            ui.button(icon="add", on_click=lambda: on_extra()).props(
+                "flat round dense color=primary aria-label='Anotar una toma'")
         if editable:
             ui.icon("chevron_right", size="22px").classes("text-muted")
 
@@ -350,7 +445,7 @@ def _date_input(label: str, value: date | None):
 
 
 def _save(change, message: str, dialog, refresh) -> None:
-    """Run `change(db, user_id)` for the logged-in person, then close and refresh; show what went wrong."""
+    """Run `change(db, user_id)` for the logged-in person, then close the dialog (if any) and refresh; show what went wrong."""
     current = require_role()
     if current is None:
         return
@@ -360,7 +455,8 @@ def _save(change, message: str, dialog, refresh) -> None:
     except ValueError as e:
         show_error(str(e))
         return
-    dialog.close()
+    if dialog is not None:
+        dialog.close()
     show_success(message)
     refresh()
 

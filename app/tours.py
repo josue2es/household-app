@@ -246,7 +246,8 @@ HEALTH = Tour("salud", "Tu salud", "Tus tratamientos, suplementos y dolencias, q
          "marcar que ya terminó: queda en tu historial."),
     Step("/health", "health-hide", "Tú decides quién lo ve",
          "La casa ve lo tuyo, menos lo que marques «Solo para mí» al anotarlo. Activa esto para "
-         "ocultarlo todo. Solo tú puedes cambiar lo tuyo."),
+         "ocultarlo todo. Solo tú puedes cambiar lo tuyo. Debajo puedes elegir quién te cuida: verá "
+         "tus tomas, podrá marcarlas y le avisamos si una queda sin marcar."),
     Step("/health", "health-agent", "Tu agente",
          "Crea una clave para que tu asistente de IA anote aquí lo que le cuentes. Lo que él "
          "escribe lleva la etiqueta «Agente»."),
