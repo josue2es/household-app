@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from app import database
 from app.database import Base, engine, get_db, init_db
 from app.migrations import alembic_config
-from app.models import AppState, CheckDraw, DayOff, GroceryItem, Household, User
+from app.models import AppState, CheckDraw, DayOff, DoseLog, GroceryItem, Household, Treatment, User
 
 HEAD = ScriptDirectory.from_config(alembic_config()).get_current_head()
 
@@ -191,6 +191,11 @@ def test_everything_goes_to_household_1_and_nothing_is_lost():
     expected = {table: [row | {"household_id": 1} for row in rows] for table, rows in before.items()}
     for treatment in expected["treatments"]:
         treatment["kind"] = "medical"  # migration 0010
+        treatment |= {"stock": None, "units_per_dose": 1, "low_stock_alerted": 0}  # migration 0012
+    for dose in expected["dose_logs"]:
+        dose |= {"skipped": 0, "units_used": None}
+    # When the dose times were set wasn't known: the day of the migration, here
+    assert [t.pop("dose_times_since")[:4] >= "2026" for t in after["treatments"]] == [True]
     assert after == expected
     with engine.connect() as conn:
         assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
@@ -247,6 +252,23 @@ def test_going_back_is_refused_with_two_households():
     with pytest.raises(RuntimeError, match="more than one household"):
         migrate_to("0008")
     assert all_rows() == before
+
+
+# --- Skipped doses and stock ---
+
+def test_going_back_drops_the_skipped_doses_only(users):
+    """An older version would show a skipped dose as taken."""
+    with get_db() as db:
+        treatment = Treatment(user_id=users["housekeeper"], name="Losartán", dose_times=["08:00"], stock=5)
+        db.add(treatment)
+        db.flush()
+        for slot, skipped in [("08:00", True), (None, False)]:
+            db.add(DoseLog(treatment_id=treatment.id, user_id=treatment.user_id, day=date(2026, 12, 1),
+                           slot=slot, skipped=skipped))
+    migrate_to("0011")
+    assert [row["slot"] for row in all_rows()["dose_logs"]] == [None]
+    init_db()
+    assert differences_from_models() == []
 
 
 # --- Unique per household ---

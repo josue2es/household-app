@@ -41,6 +41,10 @@ class Entry:
 
 
 CHANGELOG: list[Entry] = [
+    Entry(14, date(2026, 12, 27), "Mejor control de tus tomas",
+          "En Salud puedes omitir una toma y ver cómo fueron tus últimos 7 días. Anota cuántas "
+          "pastillas te quedan y la app te avisa antes de que se acaben.",
+          icon="fact_check"),
     Entry(13, date(2026, 12, 26), "Suplementos aparte",
           "En Salud, las tomas de tus tratamientos médicos van primero y las de tus suplementos "
           "después. Para pasar algo que ya tenías a suplementos, tócalo y elige «Suplemento».",

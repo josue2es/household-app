@@ -88,9 +88,11 @@ mcp = MCPServer(
         "advice or the person's own choice): the app lists them apart. Either kind can have dose times "
         "(\"08:00, 20:00\"): with reminders on, the app notifies the person once at each one, "
         "unless that dose is already marked taken. When the person says they took a dose, mark it with "
-        "log_dose, using the time from today_doses in get_my_health; undo_dose fixes a "
-        "mistake, and get_dose_history "
-        "shows how they have been taking it.\n\n"
+        "log_dose, using the time from today_doses in get_my_health; when they chose not to take "
+        "one, use skip_dose; undo_dose fixes a mistake, and get_dose_history "
+        "shows how they have been taking it. A treatment can also count what's left (stock, "
+        "units_per_dose): marking doses lowers it and the app warns when it's running out, so "
+        "when they buy more, set the new total with update_treatment.\n\n"
         "Privacy. The household can see each person's health information unless an entry is "
         "private, or the person hides all of it (set_health_hidden). Ask before sharing "
         "something sensitive, and mark it private if they want."
@@ -496,11 +498,16 @@ def get_my_health(ctx: Context | None = None) -> dict:
     written_by (app or agent).
     dose_times: the times of day of each dose ("08:00"), reminders: whether
     the person gets a notification at each one.
+    stock: how many units (tablets, ml...) are left, null if not counted;
+    units_per_dose: how many each dose uses; days_left: how long the stock
+    lasts (null without stock or dose times); running_out: true when it's
+    time to get more.
     Ailment fields: id, name, started_on, ended_on (null: still going),
     current, severity (1 mild, 2 moderate, 3 strong, or null), notes,
     private, written_by.
     today_doses: today's doses, by time: treatment_id, kind, name, dose, time
-    (null for an extra dose), taken, dose_id, taken_at (HH:MM).
+    (null for an extra dose), taken, skipped (they chose not to take it),
+    dose_id, taken_at (HH:MM).
     hidden_from_household: true when the person hides all of it from the others.
     """
     person = _person(ctx)
@@ -545,6 +552,8 @@ def add_treatment(
     dose_times: str = "",
     reminders: bool = True,
     kind: str = "medical",
+    stock: float | None = None,
+    units_per_dose: float = 1,
     ctx: Context | None = None,
 ) -> str:
     """
@@ -567,13 +576,17 @@ def add_treatment(
         kind:       "medical" for what was prescribed for an ailment; "supplement" for
                     vitamins, minerals, protein and other supplements taken daily, on a
                     nutritionist's advice or the person's own choice.
+        stock:      How many units (tablets, ml...) they have now, to be warned before
+                    they run out. Leave it out if they don't say.
+        units_per_dose: How many of those units each dose uses, e.g. 2 tablets.
     Write in the person's language (the app is in Spanish).
     """
     def change(db, person):
         t = hs.add_treatment(db, person.user_id, source=SOURCE_AGENT, name=name, dose=dose,
                              schedule=schedule, reason=reason, start_date=start_date,
                              end_date=end_date, notes=notes, private=private,
-                             dose_times=dose_times, reminders=reminders, kind=kind)
+                             dose_times=dose_times, reminders=reminders, kind=kind,
+                             stock=stock, units_per_dose=units_per_dose)
         return f"✓ Treatment '{t.name}' added (id {t.id})."
     return _run(ctx, change)
 
@@ -592,12 +605,15 @@ def update_treatment(
     dose_times: str | None = None,
     reminders: bool | None = None,
     kind: str | None = None,
+    stock: float | None = None,
+    units_per_dose: float | None = None,
     ctx: Context | None = None,
 ) -> str:
     """
     Change one of this person's treatments or supplements (e.g. a new dose). Only the
     fields you give change; give a date as "" to clear it, dose_times as ""
-    to remove the fixed times.
+    to remove the fixed times, stock as -1 to stop counting what's left.
+    When they buy more, stock is the new total: what was left plus what they bought.
 
     Args:
         treatment_id: The id from get_my_health.
@@ -605,6 +621,7 @@ def update_treatment(
     """
     def change(db, person):
         t = hs.update_treatment(db, person.user_id, treatment_id, source=SOURCE_AGENT, **_changes(
+            stock="" if stock == -1 else stock, units_per_dose=units_per_dose,
             name=name, dose=dose, schedule=schedule, reason=reason, start_date=start_date,
             end_date=end_date, notes=notes, private=private, dose_times=dose_times,
             reminders=reminders, kind=kind))
@@ -662,12 +679,30 @@ def log_dose(treatment_id: int, time: str = "", day: str = "", ctx: Context | No
 
 
 @mcp.tool()
-def undo_dose(dose_id: int, ctx: Context | None = None) -> str:
+def skip_dose(treatment_id: int, time: str, day: str = "", ctx: Context | None = None) -> str:
     """
-    Undo a dose marked as taken by mistake.
+    The person chose not to take a dose (they felt sick, the doctor said so...):
+    mark it as skipped. It won't be reminded, and the history tells it apart
+    from a missed one. If they take it after all, log_dose replaces the mark.
 
     Args:
-        dose_id: The dose_id from get_my_health's today_doses, or from log_dose.
+        treatment_id: The id from get_my_health.
+        time:         Which dose time, e.g. "08:00" (see today_doses in get_my_health).
+        day:          YYYY-MM-DD, for an earlier dose; empty for today.
+    """
+    def change(db, person):
+        log = hs.skip_dose(db, person.user_id, treatment_id, time, day=day, source=SOURCE_AGENT)
+        return f"✓ Marked the {log.slot} dose as skipped on {log.day.isoformat()} (dose_id {log.id})."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def undo_dose(dose_id: int, ctx: Context | None = None) -> str:
+    """
+    Undo a dose marked as taken or skipped by mistake.
+
+    Args:
+        dose_id: The dose_id from get_my_health's today_doses, or from log_dose or skip_dose.
     """
     def change(db, person):
         hs.untake_dose(db, person.user_id, dose_id)
@@ -679,9 +714,10 @@ def undo_dose(dose_id: int, ctx: Context | None = None) -> str:
 def get_dose_history(treatment_id: int, days: int = 7, ctx: Context | None = None) -> dict:
     """
     How the person has been taking one treatment over the last `days` days
-    (1-90, today included): for each day it was current, the dose times taken
-    and missed, and the extra doses; plus the totals (taken of due). Today's
-    times that haven't come yet don't count as missed.
+    (1-90, today included): for each day it was current, the dose times taken,
+    skipped on purpose and missed, and the extra doses; plus the totals (taken
+    and skipped, of due). Times that haven't come yet, or from before the
+    dose times were last changed, don't count as missed.
 
     Args:
         treatment_id: The id from get_my_health.

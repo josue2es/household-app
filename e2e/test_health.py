@@ -1,4 +1,5 @@
 """The Salud tab: your own entries, what the others see, and your agent's key (data: e2e/seed.py)."""
+import os
 import re
 
 from playwright.sync_api import expect
@@ -192,3 +193,57 @@ def test_long_names_are_shown_whole(open_app, base_url):
     assert rosa.evaluate(CUT_OFF_TEXTS) == []
     # Nothing makes the page itself scroll sideways
     assert rosa.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+A_WEEK_OF_DOSES = """
+from datetime import datetime, timedelta
+from app.database import get_db
+from app.models import User
+from app.services import health_service as hs
+today = hs.local_today()
+with get_db() as db:
+    rosa = db.query(User).filter(User.name == "Rosa").one().id
+    t = hs.add_treatment(db, rosa, name="Losartán 50 mg", dose="1 tableta", dose_times="00:00", stock=8)
+    t.start_date = today - timedelta(days=30)
+    t.dose_times_since = datetime.utcnow() - timedelta(days=30)
+    for ago in (6, 5, 4, 2):
+        hs.take_dose(db, rosa, t.id, "00:00", day=today - timedelta(days=ago))
+    hs.skip_dose(db, rosa, t.id, "00:00", day=today - timedelta(days=3))
+    hs.update_treatment(db, rosa, t.id, stock=7)
+"""
+
+
+def test_skipping_a_dose_the_week_and_running_out(open_app, base_url):
+    import subprocess
+    import sys
+
+    from conftest import ENV, ROOT
+
+    subprocess.run([sys.executable, "-c", A_WEEK_OF_DOSES], env=ENV, check=True, cwd=ROOT)
+    rosa = open_app("Rosa")
+    open_page(rosa, base_url + "/health")
+    week = rosa.locator("[data-week]")
+    dose = rosa.locator("[data-dose$='-00:00']")
+    expect(week.get_by_text("4 de 7 tomas · 1 omitida")).to_be_visible()
+    expect(week.get_by_role("img", name="todo tomado")).to_have_count(4)
+    expect(week.get_by_role("img", name="sin tomar")).to_have_count(2)  # yesterday and today
+
+    dose.get_by_role("button", name="Omitir toma").click()
+    expect(dose.get_by_text("Omitida")).to_be_visible()
+    expect(week.get_by_text("4 de 7 tomas · 2 omitidas")).to_be_visible()
+    dose.get_by_role("button", name="Deshacer toma").click()
+
+    # Taking it lowers the count, and with under a week left it says so
+    treatment = rosa.locator(".hogar-row--tappable", has_text="Losartán 50 mg")
+    expect(treatment.get_by_text("Quedan 7 (7 días)", exact=True)).to_be_visible()
+    dose.get_by_role("button", name="Marcar como tomada").click()
+    expect(treatment.get_by_text("Se acaba · Quedan 6 (6 días)")).to_be_visible()
+    expect(week.get_by_text("5 de 7 tomas · 1 omitida")).to_be_visible()
+
+    # A new box: the warning goes away
+    treatment.click()
+    rosa.get_by_label("Cuántas quedan").fill("36")
+    rosa.get_by_role("button", name="Guardar").click()
+    expect(treatment.get_by_text("Quedan 36 (36 días)", exact=True)).to_be_visible()
+    if path := os.environ.get("HEALTH_SHOT"):
+        rosa.screenshot(path=path, full_page=True)

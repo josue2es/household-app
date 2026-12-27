@@ -91,6 +91,9 @@ def reminder_hour() -> int:
     return int(os.environ.get("PUSH_REMINDER_HOUR") or 8) % 24
 
 
+LOW_STOCK_UNTIL_HOUR = 21  # no low-stock notifications from this local hour on
+
+
 # --- Subscriptions ---
 
 def save_subscription(db: Session, user_id: int, subscription: dict, user_agent: str = "") -> None:
@@ -260,3 +263,25 @@ def dose_reminders(now: datetime) -> int:
         # that's off must not get it hours later.
         send([r.user_id], title, body, "/health", tag=f"dose-{r.treatment_id}-{r.time}", ttl=r.seconds_left)
     return len(reminders)
+
+
+def low_stock_reminders(now: datetime) -> int:
+    """
+    Tell each person, once, which of their treatments are running out (see
+    health_service.low_stock_alerts), by day only. Called every few minutes
+    by the web app; returns how many it sent.
+    """
+    from app.services.health_service import low_stock_alerts, stock_label
+
+    if not reminder_hour() <= now.hour < LOW_STOCK_UNTIL_HOUR:
+        return 0
+    with get_db() as db:
+        alerts = low_stock_alerts(db)
+    for a in alerts:
+        what = "suplemento" if a.kind == KIND_SUPPLEMENT else "medicina"
+        # As in dose_reminders: a private one isn't named on the lock screen
+        title = f"Se acaba tu {what}" + ("" if a.private else f": {a.name}")
+        body = ("Toca para ver cuánto queda." if a.private
+                else f"{stock_label(a.stock, a.days_left)}. Al comprar más, anótalo en Salud.")
+        send([a.user_id], title, body, "/health", tag=f"stock-{a.treatment_id}")
+    return len(alerts)
