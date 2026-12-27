@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hogar: tareas y salud en casa</title>
+<meta name="claude:search" content="Sitio de presentación de Hogar, una app web para el celular que organiza las tareas de la casa, el trabajo de la ama de llaves con fotos y calificaciones, la salud de la familia y la lista de compras. Explica cómo funciona con capturas de la app, quién usa qué, cómo se instala y responde preguntas frecuentes. Página de producto o landing page, en índigo y amarillo.">
+<meta name="description" content="Organiza el trabajo de la casa con fotos y calificaciones, y lleva las medicinas de niños y adultos mayores. Una app para el celular que vive en tu propio servidor.">
+<meta property="og:title" content="Hogar: el trabajo de la casa y la salud de la familia, en una sola app">
+<meta property="og:description" content="Tareas con foto de comprobación, medicinas con recordatorios y lista de compras, en tu propio servidor.">
+<meta property="og:type" content="website">
+<link rel="icon" href="img/icono.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#12111f);--ink:light-dark(#1b1838,#efeefb);--soft:light-dark(#55516f,#b4b1cd);
+--tint:light-dark(#eceafe,#1d1a38);--card:light-dark(#ffffff,#28244c);--line:light-dark(#d6d3f0,#3b3664);
+--brand:light-dark(#4f46e5,#3d35c4);--link:light-dark(#4338ca,#aaa5ff);--deep:light-dark(#1f1a55,#0b0a18);--sun:#ffcb47;--sun-ink:#2a2005}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Rubik,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;overflow-x:clip}
+img,svg{display:block;max-width:100%;height:auto}
+a{color:var(--link)}
+:focus-visible{outline:3px solid var(--sun);outline-offset:3px;border-radius:6px}
+.band{padding:clamp(56px,8vw,112px) max(5vw,18px)}
+.in{max-width:1160px;margin:0 auto}
+h1,h2,h3{font-weight:600;letter-spacing:-.015em;text-wrap:balance;margin:0}
+h1{font-size:clamp(36px,5vw,52px);line-height:1.06}
+h2{font-size:clamp(29px,3.8vw,42px);line-height:1.1;max-width:20ch}
+h3{font-size:20px;line-height:1.25;letter-spacing:0}
+p{margin:0;max-width:62ch}
+.lead{font-size:clamp(17px,1.6vw,19px);margin-top:18px;color:var(--soft)}
+.small{font-size:14px;color:var(--soft)}
+
+/* A phone with a screenshot of the app */
+.ph{margin:0;width:100%;max-width:290px;background:#15132b;border-radius:36px;padding:9px;box-shadow:0 0 0 1px #ffffff2e,0 18px 40px -18px #15132b88}
+.ph img{width:100%;border-radius:28px}
+
+/* Hero: the house of the app's icon, with the phone as its door */
+.hero{background:var(--brand);color:#fff;padding:0 max(5vw,18px);overflow:clip}
+nav{display:flex;align-items:center;gap:6px 26px;padding:20px 0}
+nav a{color:#fff;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+nav a:hover{text-decoration:underline;text-underline-offset:5px}
+nav .logo{font-weight:600;font-size:22px;gap:10px;margin-right:auto}
+.logo svg{width:32px}
+.first{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:clamp(20px,4vw,64px);align-items:end}
+.say{align-self:center;padding-block:32px 72px}
+.say p{font-size:clamp(18px,1.7vw,20px);margin-top:22px;color:#e8e6ff;max-width:44ch}
+.go{display:flex;flex-wrap:wrap;gap:12px;margin-top:32px}
+.btn{display:inline-flex;align-items:center;min-height:52px;padding:0 24px;border-radius:14px;font-weight:600;text-decoration:none;background:var(--sun);color:var(--sun-ink)}
+.btn:hover{background:#ffd970}
+.btn.two{background:none;color:#fff;box-shadow:inset 0 0 0 2px #ffffff8c}
+.btn.two:hover{background:#ffffff1f}
+.house{position:relative;width:100%;max-width:600px;margin:0 auto;aspect-ratio:640/700}
+.house>svg{position:absolute;inset:0;width:100%;height:100%}
+.house .ph{position:absolute;left:28.5%;width:43%;max-width:none;top:25%;border-radius:clamp(22px,4vw,36px) clamp(22px,4vw,36px) 0 0;box-shadow:none}
+.house .ph img{border-radius:clamp(15px,3vw,28px) clamp(15px,3vw,28px) 0 0}
+.note{position:absolute;display:flex;gap:10px;background:#fff;color:#1b1838;border-radius:16px;padding:12px 14px;font-size:14px;line-height:1.35;box-shadow:0 14px 30px -12px #15132ba6;width:min(230px,46%)}
+.note b{display:block;font-weight:600}
+.note svg{flex:none;width:26px;height:26px}
+.n1{left:-1%;top:82%}.n2{right:-1%;top:66%}
+
+/* One day of the housekeeper's work */
+.steps{list-style:none;margin:clamp(36px,5vw,60px) 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(24px,4vw,56px)}
+.steps li{display:flex;flex-direction:column;gap:24px}
+.steps .ph{margin:0 auto}
+.steps h3+p{margin-top:8px;color:var(--soft)}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(32px,6vw,88px);align-items:center}
+.split>.ph{justify-self:center}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:clamp(12px,2vw,24px);justify-items:center;align-items:start}
+.pair .ph+.ph{margin-top:56px}
+.list{display:grid;gap:24px;margin:32px 0 0;padding:0;list-style:none}
+.list p{margin-top:5px;color:var(--soft)}
+.tint{background:var(--tint)}
+.stats{margin-top:clamp(56px,7vw,96px)}
+
+/* The assistant */
+.deep{background:var(--deep);color:#fff}
+.deep .lead,.deep .list p,.deep .small{color:#c9c6ea}
+.chat{display:grid;gap:12px;align-content:start}
+.chat p{padding:13px 17px;border-radius:20px;max-width:86%;line-height:1.45}
+.me{justify-self:end;background:var(--sun);color:var(--sun-ink);border-bottom-right-radius:6px!important}
+.ai{justify-self:start;background:#fff;color:#1b1838;border-bottom-left-radius:6px!important}
+.chat .small{padding:0;max-width:none}
+
+/* Who uses it */
+.who{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(20px,3vw,36px);margin-top:44px}
+.who i{display:grid;place-items:center;width:52px;height:52px;border-radius:50%;color:#fff;font-style:normal;font-weight:600;font-size:22px;margin-bottom:16px}
+.who p{margin-top:7px;color:var(--soft);font-size:16px}
+
+/* Install */
+.code{position:relative;background:#15132b;color:#f3f2ff;border-radius:20px;margin-top:18px}
+pre{margin:0;padding:24px 22px;overflow-x:auto;font:14px/1.75 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre span{color:#a9a5d6}
+#copy{font:600 15px Rubik,system-ui,sans-serif;min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--sun);color:var(--sun-ink);cursor:pointer;margin:0 0 22px 22px}
+.install{align-items:start}
+.install a{overflow-wrap:anywhere}
+details{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;font-weight:500;font-size:18px;padding:18px 0;min-height:44px}
+details p{padding:0 0 20px;color:var(--soft)}
+.faq{margin-top:28px;border-top:1px solid var(--line)}
+footer{background:var(--brand);color:#fff;padding:clamp(48px,6vw,80px) max(5vw,18px)}
+footer .in{display:flex;flex-wrap:wrap;gap:28px;align-items:center;justify-content:space-between}
+footer p{color:#e8e6ff;margin-top:10px}
+
+@media(max-width:860px){
+ nav a:not(.logo):not(.keep){display:none}
+ .first,.split{grid-template-columns:minmax(0,1fr)}
+ .say{padding-block:20px 8px}
+ .house{max-width:520px}
+ .steps{grid-template-columns:minmax(0,1fr);gap:56px;max-width:440px;margin-inline:auto}
+ .who{grid-template-columns:1fr 1fr}
+ .pic{order:2}
+}
+@media(max-width:480px){
+ .n1{top:auto;bottom:4%}
+ .note{font-size:13px;padding:9px 10px;gap:7px;border-radius:13px}.note svg{width:20px;height:20px}
+ .btn{flex:1 1 100%;justify-content:center}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<header class="hero"><div class="in">
+  <nav aria-label="Principal">
+    <a class="logo" href="#inicio"><svg viewBox="80 104 352 308" aria-hidden="true"><path fill="#fff" d="M256 112l70 62v-34h36v67l62 55h-48v142h-90v-84a10 10 0 0 0-10-10h-40a10 10 0 0 0-10 10v84h-90V262H88z"/></svg>Hogar</a>
+    <a href="#ama-de-llaves">Ama de llaves</a>
+    <a href="#salud">Salud</a>
+    <a href="#compras">Compras</a>
+    <a href="#asistente">Asistente de IA</a>
+    <a class="keep" href="#instalar">Instalar</a>
+  </nav>
+  <div class="first" id="inicio">
+    <div class="say">
+      <h1>El trabajo de la casa y la salud de la familia, en una sola app</h1>
+      <p>La ama de llaves muestra su trabajo con fotos, cada quien lleva sus medicinas y todos comparten la lista de compras. Desde el celular, y en tu propio servidor.</p>
+      <div class="go"><a class="btn" href="#instalar">Probarla ahora</a><a class="btn two" href="#ama-de-llaves">Ver cómo funciona</a></div>
+    </div>
+    <div class="house">
+      <svg viewBox="0 0 640 700" aria-hidden="true">
+        <path fill="#fff" d="M470 60h58v130h-58z"/>
+        <path fill="#fff" d="M320 12L640 296H572V700H68V296H0z"/>
+        <path fill="#dcd9fb" d="M68 296h504v14H68z"/>
+        <g fill="#ffcb47"><rect x="92" y="350" width="70" height="84" rx="8"/><rect x="478" y="350" width="70" height="84" rx="8"/></g>
+        <g stroke="#fff" stroke-width="6"><path d="M127 350v84M92 392h70M513 350v84M478 392h70"/></g>
+      </svg>
+      <figure class="ph"><img src="img/tareas.webp" width="780" height="1688" alt="Pantalla Tareas de Rosa: lleva 3 de 6 tareas, ya envió la foto de las plantas y le falta la de la sala"></figure>
+      <div class="note n1"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4f46e5" d="M12 2a6 6 0 0 0-6 6v5l-2 3v1h16v-1l-2-3V8a6 6 0 0 0-6-6zM9.500 19a2.500 2.500 0 0 0 5 0z"/></svg><span><b>Hora de tu medicina</b>Losartán 50 mg, 1 tableta</span></div>
+      <div class="note n2"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#f0a800" d="M12 2l3 6.600 7 .8-5.200 4.800 1.400 7L12 17.700l-6.200 3.500 1.400-7L2 9.400l7-.8z"/></svg><span><b>Nueva evaluación</b>5 estrellas de Marta</span></div>
+    </div>
+  </div>
+</div></header>
+
+<main>
+<section class="band" id="ama-de-llaves"><div class="in">
+  <h2>Sabes cómo quedó la casa sin estar encima de nadie</h2>
+  <p class="lead">Cada día la app elige al azar unas pocas tareas para comprobar. El resto se marca con un toque. Así hay control sin tener que revisarlo todo, y la ama de llaves recibe reconocimiento por lo que hace bien.</p>
+  <ol class="steps">
+    <li><figure class="ph"><img loading="lazy" src="img/tareas-pendientes.webp" width="780" height="1688" alt="Una tarea que pide foto, y debajo las tareas pendientes de hoy y las que no tienen día fijo"></figure>
+      <div><h3>Rosa ve lo que toca hoy</h3><p>Dos tareas del día piden una foto del trabajo terminado. La cámara se abre en el momento, sin pasar por la galería.</p></div></li>
+    <li><figure class="ph"><img loading="lazy" src="img/revision.webp" width="780" height="1688" alt="Pantalla Revisión: la foto de las plantas regadas con cinco estrellas para calificar y un espacio para comentar"></figure>
+      <div><h3>Marta la revisa y califica</h3><p>Le llega un aviso cuando hay una foto nueva, pone de una a cinco estrellas y un comentario. Además inspecciona en persona otras dos tareas sorpresa.</p></div></li>
+    <li><figure class="ph"><img loading="lazy" src="img/evaluaciones.webp" width="780" height="1688" alt="Pantalla Evaluaciones: promedio de 4.7 y dos calificaciones con sus comentarios"></figure>
+      <div><h3>Rosa lee cómo le fue</h3><p>Ve sus estrellas, los comentarios y su promedio de los últimos 30 días. Sabe qué salió bien y qué repasar mañana.</p></div></li>
+  </ol>
+  <div class="split stats">
+    <figure class="ph pic"><img loading="lazy" src="img/estadisticas.webp" width="780" height="1688" alt="Pantalla Estadísticas: 95 % de tareas hechas a tiempo, calificación de 4.7 y gráficas por semana"></figure>
+    <div>
+      <h2>El avance se ve semana a semana</h2>
+      <ul class="list">
+        <li><h3>Cuánto se hace a tiempo</h3><p>El porcentaje de tareas hechas en su día, comparado con las cuatro semanas anteriores.</p></li>
+        <li><h3>Qué se queda sin hacer</h3><p>Las tareas que más se saltan, para cambiarlas de día o hablarlo.</p></li>
+        <li><h3>Días libres respetados</h3><p>Marcas en un calendario cuándo no trabaja. Ese día no hay fotos ni recordatorios, y no cuenta en su contra.</p></li>
+        <li><h3>Tareas con cualquier ritmo</h3><p>Diarias, ciertos días de la semana, cada mes, cada tantos días o una sola vez. También puedes asignarlas a una persona.</p></li>
+      </ul>
+    </div>
+  </div>
+</div></section>
+
+<section class="band tint" id="salud"><div class="in split">
+  <div>
+    <h2>Las medicinas de los niños y de los abuelos, a la vista</h2>
+    <p class="lead">Cada persona de la casa tiene su cuenta y su lista de tratamientos, suplementos y malestares.</p>
+    <ul class="list">
+      <li><h3>Un aviso a la hora de cada toma</h3><p>Elena recibe la notificación en su celular y marca la toma con un toque. Lo médico va primero y los suplementos, aparte.</p></li>
+      <li><h3>Todo lo que el médico va a preguntar</h3><p>Qué toma Leo, qué dosis, para qué y hasta cuándo. Desde qué día le duele la garganta y qué tan fuerte.</p></li>
+      <li><h3>La familia se entera</h3><p>Los demás ven los tratamientos y malestares que cada quien comparte. Las tomas marcadas solo las ve su dueño.</p></li>
+      <li><h3>Lo privado sigue siendo privado</h3><p>Se puede ocultar una sola entrada o todo. Ni el administrador la ve en la app.</p></li>
+    </ul>
+    <p class="small" style="margin-top:28px">Hogar es un registro con recordatorios. No da consejos médicos ni reemplaza a tu doctor.</p>
+  </div>
+  <div class="pair">
+    <figure class="ph"><img loading="lazy" src="img/salud.webp" width="780" height="1688" alt="Pantalla Salud de Elena: tomas de hoy, con Losartán ya tomado a las 08:04 y Metformina pendiente a las 12:30"></figure>
+    <figure class="ph"><img loading="lazy" src="img/salud-casa.webp" width="780" height="1688" alt="Lo que la familia comparte: tratamientos de Elena y de Leo, con dosis, horas y motivo"></figure>
+  </div>
+</div></section>
+
+<section class="band" id="compras"><div class="in split">
+  <figure class="ph pic"><img loading="lazy" src="img/compras.webp" width="780" height="1688" alt="Lista de compras agrupada por categoría, con notas como «Maduros» y botones para dictar y tomar foto"></figure>
+  <div>
+    <h2>Una lista de compras que todos llenan</h2>
+    <p class="lead">Quien nota que falta algo lo agrega, y aparece en los demás celulares en segundos.</p>
+    <ul class="list">
+      <li><h3>Escribe, dicta o toma una foto</h3><p>Di «leche, huevos y tortillas» y entra cada cosa por separado. Con una foto, Google Gemini reconoce el producto (opcional).</p></li>
+      <li><h3>Lo de siempre, a un toque</h3><p>Lo que más compras se ofrece primero, y todo queda ordenado por categoría.</p></li>
+      <li><h3>Se comparte por WhatsApp</h3><p>Para quien va al súper y no usa la app: la lista completa, con sus notas.</p></li>
+    </ul>
+  </div>
+</div></section>
+
+<section class="band deep" id="asistente"><div class="in split">
+  <div>
+    <h2>Pídeselo a tu asistente de IA</h2>
+    <p class="lead">Conecta Claude u otro asistente compatible con MCP, y maneja la casa conversando.</p>
+    <ul class="list">
+      <li><h3>Cada quien con su clave</h3><p>La creas en Salud. El asistente actúa como esa persona: solo ve su información de salud y puede hacer lo mismo que ella en la app.</p></li>
+      <li><h3>Tú decides si lo usas</h3><p>La app funciona completa sin asistente. Si lo conectas, puedes quitarle el acceso cuando quieras.</p></li>
+    </ul>
+  </div>
+  <div class="chat">
+    <p class="me">¿Qué falta hoy en la casa?</p>
+    <p class="ai">Quedan tres tareas: barrer y trapear la sala, limpiar los baños y preparar el almuerzo. La de la sala necesita foto desde la app.</p>
+    <p class="me">Agrega arroz y detergente a las compras</p>
+    <p class="ai">Listo, ya están en la lista.</p>
+    <p class="me">Y anota que me duele la cabeza desde ayer, algo leve</p>
+    <p class="ai">Anotado en tu Salud: dolor de cabeza, leve, desde ayer.</p>
+    <p class="small">Conversación de ejemplo.</p>
+  </div>
+</div></section>
+
+<section class="band"><div class="in">
+  <h2>Cada quien ve solo lo que necesita</h2>
+  <div class="who">
+    <div><i style="background:#3f51b5">A</i><h3>Administrador</h3><p>Ana organiza las tareas, crea las cuentas de los demás y ve las estadísticas.</p></div>
+    <div><i style="background:#00796b">M</i><h3>Supervisor</h3><p>Marta revisa las fotos, califica, comenta y marca los días libres.</p></div>
+    <div><i style="background:#b85c00">R</i><h3>Ama de llaves</h3><p>Rosa tiene su lista del día y sus evaluaciones.</p></div>
+    <div><i style="background:#8e24aa">E</i><h3>Familiar</h3><p>Elena y Leo ven las tareas que les asignan.</p></div>
+  </div>
+  <p class="small" style="margin-top:36px">Las compras y Salud son para todos. La primera vez, un recorrido guiado le enseña a cada persona las pantallas que le tocan. La familia y los datos de esta página son inventados.</p>
+</div></section>
+
+<section class="band tint" id="instalar"><div class="in split install">
+  <div>
+    <h2>Pruébala en tu computadora</h2>
+    <p class="lead">Hogar corre en tu propio equipo o servidor, y ahí se quedan la base de datos y las fotos. Solo necesitas Git y <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>, que instala Python por ti.</p>
+    <div class="code"><pre id="cmd"><span># 1. Descarga la app</span>
+git clone https://github.com/josue2es/household-app.git
+cd household-app
+uv sync
+
+<span># 2. Iníciala</span>
+uv run python -m app.main
+
+<span># 3. En otra terminal, dentro de household-app,
+#    crea tu usuario con rol admin
+#    (en el menú: 1 y después 2)</span>
+uv run python -m app.admin</pre><button id="copy" type="button">Copiar comandos</button></div>
+    <p style="margin-top:18px">Abre <b>http://localhost:8080</b> y entra con tu nombre.</p>
+    <p style="margin-top:18px">Para usarla todos los días desde los celulares, sigue la <a href="https://github.com/josue2es/household-app#as-a-systemd-service-linux-no-docker">guía para instalarla en un servidor</a>. Incluye Docker, HTTPS y copias de seguridad (en inglés).</p>
+  </div>
+  <div>
+    <h2>Preguntas frecuentes</h2>
+    <div class="faq">
+      <details open><summary>¿Se instala en el celular?</summary><p>Sí, en Android y iPhone, desde el navegador y sin tienda de apps. Queda con su ícono en la pantalla de inicio. Para eso, tu servidor necesita HTTPS.</p></details>
+      <details><summary>¿Quién puede ver mis datos?</summary><p>Quien tenga cuenta en tu casa, según su rol, y quien administre el servidor. Si activas el reconocimiento de productos, el nombre o la foto del producto se envía a Google Gemini. Si conectas un asistente de IA, este recibe lo que consulta.</p></details>
+      <details><summary>¿Funcionan los avisos en iPhone?</summary><p>Sí, desde iOS 16.4 y con la app agregada a la pantalla de inicio. En Android basta con abrirla por HTTPS y activar las notificaciones en el menú.</p></details>
+      <details><summary>¿Necesito pagar por la IA?</summary><p>No para usar la app. Reconocer productos por foto y adivinar su categoría requiere una clave de Google Gemini, y es opcional.</p></details>
+      <details><summary>¿Sirve si no tengo ama de llaves?</summary><p>Sí. Las fotos de comprobación solo aparecen cuando existe una cuenta de ama de llaves. Las tareas, las compras y la salud funcionan igual.</p></details>
+      <details><summary>¿Y si vivo en otra zona horaria?</summary><p>Viene configurada para UTC−6 (Centroamérica). Se cambia en una línea del código, y el README indica cuál.</p></details>
+    </div>
+  </div>
+</div></section>
+</main>
+
+<footer><div class="in">
+  <div><h2>Empieza por tu casa</h2><p>El código, la guía completa y los cambios están en GitHub.</p></div>
+  <a class="btn" href="https://github.com/josue2es/household-app">Ver en GitHub</a>
+</div></footer>
+
+<script>
+{
+  const button = document.getElementById('copy');
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(document.getElementById('cmd').textContent);
+      button.textContent = 'Copiado';
+    } catch {
+      button.textContent = 'Selecciona el texto para copiarlo';
+    }
+    setTimeout(() => { button.textContent = 'Copiar comandos'; }, 2500);
+  });
+}
+</script>
+</body>
+</html>

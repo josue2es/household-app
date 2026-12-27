@@ -4,6 +4,8 @@ A mobile-first web app for managing household chores and the grocery shopping li
 
 Four kinds of users share it: admins, a manager (supervisor) who reviews the housekeeper's work, the housekeeper, who proves part of her work with photos every day, and family members (children and others who live in the house). Each person also keeps track of their medical treatments, supplements and ailments on **Salud**, which their own AI agent can update. See [Roles](#roles).
 
+**Website** (in Spanish, with screenshots): `docs/index.html`. See [Website](#website).
+
 Built with Python, [NiceGUI](https://nicegui.io/), and SQLite. Deployed via Docker.
 
 ---
@@ -432,6 +434,21 @@ uv run pytest e2e                    # browser tests
 ```
 
 Neither touches your real `data/` folder.
+
+---
+
+## Website
+
+`docs/index.html` is a one-page site, in Spanish, that presents the app to someone who hasn't used it. It's plain HTML and CSS with no build step: edit the file and open it in a browser.
+
+**Publishing it** with GitHub Pages, once: in the repository, **Settings → Pages → Deploy from a branch**, branch `main`, folder `/docs`. After that, every change merged into `main` is published at `https://josue2es.github.io/household-app/`. Everything in `docs/` becomes a public page, including `docs/arquitectura/`.
+
+**Its screenshots** (`docs/img/`) are of the real app with a made-up family. When a page changes its look, take them again:
+
+```bash
+uv run playwright install chromium   # once
+uv run python e2e/site_screenshots.py
+```
 
 ---
 
