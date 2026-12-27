@@ -412,7 +412,9 @@ def test_vital_signs_and_their_chart(open_app, base_url):
     leo.locator("[data-vital=pressure]").click()
     leo.locator("[data-reading]", has_text="la anotó Ana").click()
     leo.get_by_role("button", name="Borrar").click()
-    leo.locator(".q-dialog").last.get_by_role("button", name="Borrar").click()
+    # By its text: the form behind it has a "Borrar" too, and is the last dialog until this one opens
+    confirm = leo.locator(".q-dialog", has_text="¿Borrar esta medición?")
+    confirm.get_by_role("button", name="Borrar").click()
     expect(leo.locator("[data-reading]")).to_have_count(4)
 
     # The rest of the house doesn't get there, even with the address
