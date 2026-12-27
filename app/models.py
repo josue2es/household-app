@@ -531,3 +531,39 @@ class Ailment(Base):
 
     def __repr__(self):
         return f"<Ailment {self.name} of user {self.user_id}>"
+
+
+# What a vital sign measures.
+VITAL_PRESSURE = "pressure"
+VITAL_GLUCOSE = "glucose"
+VITAL_WEIGHT = "weight"
+VITAL_TEMPERATURE = "temperature"
+
+
+class VitalSign(Base):
+    """
+    One measurement of one person: blood pressure, glucose, weight or
+    temperature (`kind`). See app/services/vitals_service.py.
+    """
+    __tablename__ = "vital_signs"
+    __table_args__ = (Index("ix_vital_signs_user_id_kind_measured_at", "user_id", "kind", "measured_at"),)
+
+    id = Column(Integer, primary_key=True)
+    household_id = household_column()
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    kind = Column(String(12), nullable=False)
+    measured_at = Column(DateTime, nullable=False)    # UTC
+    value = Column(Float, nullable=False)             # for the pressure, the systolic ("la alta")
+    value2 = Column(Float, nullable=True)             # only for the pressure: the diastolic ("la baja")
+    unit = Column(String(10), nullable=False)         # as it was typed: a weight can be in kg or lb
+    moment = Column(String(12), nullable=True)        # only for glucose: "fasting" or "after_meal"
+    notes = Column(String(300), nullable=False, default="")
+    private = Column(Boolean, nullable=False, default=False)     # only its owner sees it, not their caregivers
+    source = Column(String(10), nullable=False, default=SOURCE_APP)
+    # The caregiver who noted it; None: the person themselves (or their agent).
+    noted_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<VitalSign {self.kind} {self.value:g} of user {self.user_id}>"

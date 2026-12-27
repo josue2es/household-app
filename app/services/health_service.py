@@ -53,7 +53,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     KIND_MEDICAL, KIND_SUPPLEMENT, SOURCE_AGENT, SOURCE_APP, Ailment, Caregiver, DoseLog, DoseReminder,
-    MissedDoseAlert, Treatment, User,
+    MissedDoseAlert, Treatment, User, VitalSign,
 )
 from app.services.check_service import local_today
 from app.services.task_service import LOCAL_TZ
@@ -277,7 +277,7 @@ def health_fingerprint(db: Session) -> tuple:
     stock = db.query(func.count(Treatment.stock), func.sum(Treatment.stock)).one()
     people = tuple(tuple(row) for row in db.query(User.id, User.name, User.is_active, User.has_login)
                    .order_by(User.id))
-    return tuple(summary(Treatment)), tuple(summary(Ailment)), hidden, tuple(doses), tuple(stock), care, people
+    return tuple(summary(Treatment)), tuple(summary(Ailment)), tuple(summary(VitalSign)), hidden, tuple(doses), tuple(stock), care, people
 
 
 # ---------- State on a given day ----------

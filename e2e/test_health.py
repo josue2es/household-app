@@ -3,7 +3,7 @@ import re
 
 from playwright.sync_api import expect
 
-from actions import open_page
+from actions import open_page, wait_until_connected
 
 SOON = 10_000  # ms: live updates come within a few seconds
 
@@ -346,3 +346,76 @@ def test_adding_a_person_who_does_not_use_the_app(open_app, base_url):
     ana = open_app("Ana")
     open_page(ana, base_url + "/users")
     expect(ana.get_by_text("A cuidado, sin cuenta")).to_be_visible()
+
+
+SOME_READINGS = """
+from datetime import datetime, timedelta
+from app.database import get_db
+from app.models import User
+from app.services import health_service as hs, vitals_service as vs
+from app.services.task_service import LOCAL_TZ
+now = datetime.now(LOCAL_TZ)
+with get_db() as db:
+    ids = {u.name: u.id for u in db.query(User)}
+    hs.add_caregiver(db, ids["Leo"], ids["Ana"])
+    for days, high, low in ((20, 142, 91), (12, 138, 88), (5, 131, 85), (1, 128, 82)):
+        vs.add_reading(db, ids["Leo"], "pressure", high, low, at=now - timedelta(days=days))
+"""
+
+
+def test_vital_signs_and_their_chart(open_app, base_url):
+    import subprocess
+    import sys
+
+    from conftest import ENV, ROOT
+
+    subprocess.run([sys.executable, "-c", SOME_READINGS], env=ENV, check=True, cwd=ROOT)
+    ana = open_app("Ana")
+    open_page(ana, base_url + "/health")
+    pressure = ana.locator("[data-vital=pressure]")
+    expect(pressure).to_contain_text("128/82 mmHg")
+    leo = open_app("Leo")
+    open_page(leo, base_url + "/health")
+
+    # His caregiver measures it, and he sees it by himself
+    ana.get_by_role("button", name="Medición", exact=True).click()
+    expect(ana.get_by_text("Anotar una medición de Leo")).to_be_visible()
+    ana.get_by_label("Alta (sistólica)").fill("80")
+    ana.get_by_label("Baja (diastólica)").fill("125")
+    ana.get_by_role("button", name="Guardar").click()
+    expect(ana.get_by_text("tiene que ser mayor")).to_be_visible()
+    ana.get_by_label("Alta (sistólica)").fill("125")
+    ana.get_by_label("Baja (diastólica)").fill("80")
+    ana.get_by_role("button", name="Guardar").click()
+    expect(pressure).to_contain_text("125/80 mmHg")
+    expect(leo.locator("[data-vital=pressure]")).to_contain_text("125/80 mmHg", timeout=SOON)
+
+    # The chart, and the readings: she only changes the one she noted
+    pressure.click()
+    ana.wait_for_url("**/health/vitals?*")
+    wait_until_connected(ana)
+    expect(ana.locator(".nicegui-echart canvas")).to_be_visible()
+    expect(ana.locator("[data-reading]")).to_have_count(5)
+    expect(ana.locator("[data-reading].hogar-row--tappable")).to_have_count(1)
+    ana.get_by_role("button", name="Peso").click()
+    expect(ana.get_by_text("Aún no hay mediciones")).to_be_visible()
+
+    # He notes a weight in pounds, and deletes hers
+    leo.get_by_role("button", name="Anotar una medición").click()
+    leo.get_by_label("Qué mides").click()
+    leo.get_by_role("option", name="Peso").click()
+    leo.get_by_label("Peso", exact=True).fill("150,5")
+    leo.get_by_role("button", name="lb").click()
+    leo.get_by_role("button", name="Guardar").click()
+    expect(leo.locator("[data-vital=weight]")).to_contain_text("150,5 lb")
+    expect(ana.locator("[data-reading]")).to_contain_text("150,5 lb", timeout=SOON)
+    leo.locator("[data-vital=pressure]").click()
+    leo.locator("[data-reading]", has_text="la anotó Ana").click()
+    leo.get_by_role("button", name="Borrar").click()
+    leo.locator(".q-dialog").last.get_by_role("button", name="Borrar").click()
+    expect(leo.locator("[data-reading]")).to_have_count(4)
+
+    # The rest of the house doesn't get there, even with the address
+    rosa = open_app("Rosa")
+    rosa.goto(ana.url)
+    rosa.wait_for_url("**/health")

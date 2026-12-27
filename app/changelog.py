@@ -41,6 +41,10 @@ class Entry:
 
 
 CHANGELOG: list[Entry] = [
+    Entry(17, date(2026, 12, 27), "Signos vitales con gráficas",
+          "En Salud anota la presión, la glucosa, el peso y la temperatura, tuyos o de quien cuidas, y toca uno "
+          "para ver su gráfica. Solo los ven cada persona y quien la cuida.",
+          icon="monitor_heart"),
     Entry(16, date(2026, 12, 27), "Cuida a quien no usa la app",
           "En Salud, toca «Agregar a una persona» para llevar las tomas de un niño o un adulto mayor desde tu "
           "cuenta. No necesita la suya, y los avisos de sus tomas te llegan a ti.",

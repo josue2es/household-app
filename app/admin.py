@@ -21,7 +21,7 @@ from app.database import get_db
 from app.models import (
     ActiveShoppingItem, AgentKey, Ailment, BCRYPT_MAX_PASSWORD_BYTES, Caregiver, DoseLog, DoseReminder, GroceryItem,
     MissedDoseAlert,
-    PushSubscription, ROLE_LABELS, ROLES, Task, Treatment, User,
+    PushSubscription, ROLE_LABELS, ROLES, Task, Treatment, User, VitalSign,
 )
 from app.services.agent_key_service import create_key, list_keys, revoke_key
 from app.services.check_service import delete_unrated_checks_of_task
@@ -761,9 +761,10 @@ def delete_user() -> None:
                 for model in (DoseReminder, MissedDoseAlert):
                     db.query(model).filter(model.treatment_id.in_(treatment_ids)).delete()
             db.query(Caregiver).filter((Caregiver.person_id == u.id) | (Caregiver.caregiver_id == u.id)).delete()
-            # Doses they marked for someone in their care stay, without their name
+            # Doses and vital signs they noted for someone in their care stay, without their name
             db.query(DoseLog).filter(DoseLog.marked_by_user_id == u.id).update({"marked_by_user_id": None})
-            for model in (DoseLog, Treatment, Ailment, AgentKey, PushSubscription):
+            db.query(VitalSign).filter(VitalSign.noted_by_user_id == u.id).update({"noted_by_user_id": None})
+            for model in (DoseLog, Treatment, Ailment, VitalSign, AgentKey, PushSubscription):
                 db.query(model).filter(model.user_id == u.id).delete()
             remember_deleted_id(db, u.id)
             db.delete(u)

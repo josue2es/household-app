@@ -511,6 +511,23 @@ def require_role(*roles: str) -> dict | None:
     return user
 
 
+def save_change(change, message: str, dialog, refresh) -> None:
+    """Run `change(db, user_id)` for the logged-in person, then close the dialog (if any) and refresh; show what went wrong."""
+    current = require_role()
+    if current is None:
+        return
+    try:
+        with get_db() as db:
+            change(db, current["id"])
+    except ValueError as e:
+        show_error(str(e))
+        return
+    if dialog is not None:
+        dialog.close()
+    show_success(message)
+    refresh()
+
+
 def confirm_dialog(
     title: str,
     body: str,

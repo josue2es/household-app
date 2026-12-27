@@ -39,6 +39,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_MANAGER, SOURCE_AGENT, User, Task, TaskCheck
 from app.services import health_service as hs
+from app.services import vitals_service as vs
 from app.services.agent_key_service import user_for_key
 from app.services.task_service import (
     LOCAL_TZ,
@@ -69,7 +70,7 @@ mcp = MCPServer(
     "household-app",
     instructions=(
         "The household's app: chores (tasks), the shopping list, and each person's health "
-        "(treatments, supplements, dose times and ailments). Write what you add in Spanish, the app's "
+        "(treatments, supplements, dose times, ailments and vital signs). Write what you add in Spanish, the app's "
         "language.\n\n"
         "Keys. Each call comes with one of two kinds of key. The household's shared key acts "
         "for the whole house: it sees every task, and complete_task and add_to_shopping_list "
@@ -92,10 +93,13 @@ mcp = MCPServer(
         "one, use skip_dose; undo_dose fixes a mistake, and get_dose_history "
         "shows how they have been taking it. A treatment can also count what's left (stock, "
         "units_per_dose): marking doses lowers it and the app warns when it's running out, so "
-        "when they buy more, set the new total with update_treatment.\n\n"
+        "when they buy more, set the new total with update_treatment. When they tell you a blood pressure, "
+        "glucose, weight or temperature they measured, note it with log_vital_sign; get_vital_signs reads "
+        "the earlier ones, to see how it changes. The app shows them as charts and doesn't judge them.\n\n"
         "Privacy. The household can see each person's health information unless an entry is "
         "private, or the person hides all of it (set_health_hidden). Those the person named as their "
-        "caregivers in the app still see what isn't private, and may have marked a dose for them. "
+        "caregivers in the app still see what isn't private, and may have marked a dose or noted a "
+        "vital sign for them. Vital signs, like doses, are only for the person and their caregivers. "
         "You can't reach the health information of the people this person cares for: that's only in "
         "the app. Ask before sharing "
         "something sensitive, and mark it private if they want."
@@ -819,6 +823,78 @@ def delete_ailment(ailment_id: int, ctx: Context | None = None) -> str:
     def change(db, person):
         hs.delete_ailment(db, person.user_id, ailment_id)
         return f"✓ Ailment {ailment_id} deleted."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def log_vital_sign(
+    kind: str,
+    value: float,
+    diastolic: float | None = None,
+    unit: str = "",
+    measured_at: str = "",
+    moment: str = "",
+    notes: str = "",
+    private: bool = False,
+    ctx: Context | None = None,
+) -> str:
+    """
+    Note a vital sign this person measured. To correct one, delete it with
+    delete_vital_sign and note it again.
+
+    Args:
+        kind:        "pressure", "glucose", "weight" or "temperature".
+        value:       The number. For the blood pressure, the systolic (the high one).
+        diastolic:   Only for the blood pressure, and required there: the low number.
+        unit:        For the weight, "kg" (the default) or "lb", as the person said it. The
+                     others have one unit: mmHg, mg/dL and °C. Convert if they use another.
+        measured_at: "YYYY-MM-DD HH:MM", local time; empty for now.
+        moment:      Only for glucose, if they say: "fasting" or "after_meal".
+        notes:       Anything worth knowing, in the person's language (the app is in Spanish).
+        private:     True: only this person sees it, not even their caregivers.
+    """
+    def change(db, person):
+        r = vs.add_reading(db, person.user_id, kind, value, diastolic, unit=unit, at=measured_at,
+                           moment=moment, notes=notes, private=private, source=SOURCE_AGENT)
+        return f"✓ {r.kind.capitalize()} noted (id {r.id})."
+    return _run(ctx, change)
+
+
+@mcp.tool()
+def get_vital_signs(kind: str, days: int = 30, ctx: Context | None = None) -> dict:
+    """
+    This person's readings of one vital sign over the last `days` days
+    (today included), oldest first: id, measured_at (local time), value and
+    unit (systolic and diastolic for the blood pressure), moment (fasting or
+    after_meal, for glucose), notes, private, and written_by (app, agent or
+    caregiver).
+
+    Args:
+        kind: "pressure", "glucose", "weight" or "temperature".
+        days: How many days back (1-3650).
+    """
+    person = _person(ctx)
+    if person is None:
+        return {"error": NEEDS_PERSONAL_KEY}
+    try:
+        with get_db() as db:
+            items = vs.readings(db, person.user_id, kind, max(1, min(days, 3650)))
+            return {"kind": kind, "readings": [vs.reading_dict(r) for r in items]}
+    except ValueError as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+def delete_vital_sign(reading_id: int, ctx: Context | None = None) -> str:
+    """
+    Delete a vital sign noted by mistake.
+
+    Args:
+        reading_id: The id from get_vital_signs or log_vital_sign.
+    """
+    def change(db, person):
+        vs.delete_reading(db, person.user_id, reading_id)
+        return f"✓ Reading {reading_id} deleted."
     return _run(ctx, change)
 
 

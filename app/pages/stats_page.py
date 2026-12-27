@@ -12,16 +12,13 @@ from datetime import timedelta
 from nicegui import ui
 
 from app import auth
+from app.charts import DARK, LIGHT, axis, tooltip
 from app.database import get_db
 from app.services.check_service import local_today
 from app.services.stats_service import summary
 from app.ui_helpers import MONTH_NAMES, empty_state, mobile_layout, tour_target
 
 WEEKS = 8
-
-# Chart colors (checked with the dataviz palette validator: >= 3:1 on each surface).
-LIGHT = {"series": "#4f46e5", "surface": "#ffffff", "text": "#1d2130", "muted": "#6b7084", "grid": "#e6e8ef"}
-DARK = {"series": "#818cf8", "surface": "#1b1e2a", "text": "#e7e9f0", "muted": "#9a9fb2", "grid": "#2e3242"}
 
 
 def render(user: dict):
@@ -93,29 +90,6 @@ def _week_name(week, today) -> str:
 
 # ---------- Charts ----------
 
-def _axis(colors, **extra):
-    return {
-        "axisLine": {"lineStyle": {"color": colors["grid"]}},
-        "axisTick": {"show": False},
-        "axisLabel": {"color": colors["muted"], "fontSize": 11},
-        "splitLine": {"lineStyle": {"color": colors["grid"], "width": 1}},
-        **extra,
-    }
-
-
-def _tooltip(colors, trigger):
-    return {
-        "trigger": trigger,
-        "confine": True,
-        "backgroundColor": colors["surface"],
-        "borderColor": colors["grid"],
-        "textStyle": {"color": colors["text"], "fontSize": 13},
-        ":formatter": "p => (Array.isArray(p) ? p[0] : p).data.tip",
-        **({"axisPointer": {"type": "line", "lineStyle": {"color": colors["muted"], "width": 1}}}
-           if trigger == "axis" else {}),
-    }
-
-
 def _card(title: str, subtitle: str):
     card = ui.card().classes("w-full p-4 gap-1")
     with card:
@@ -143,11 +117,11 @@ def _completion_chart(weeks, today, colors):
             "animation": False,
             "grid": {"left": 40, "right": 8, "top": 24, "bottom": 24},
             "xAxis": {"type": "category", "data": [_week_label(w, today) for w in weeks],
-                      **_axis(colors, splitLine={"show": False})},
+                      **axis(colors, splitLine={"show": False})},
             "yAxis": {"type": "value", "min": 0, "max": 100, "interval": 25,
-                      **_axis(colors, axisLabel={"color": colors["muted"], "fontSize": 11,
+                      **axis(colors, axisLabel={"color": colors["muted"], "fontSize": 11,
                                                  "formatter": "{value}%"}, axisLine={"show": False})},
-            "tooltip": _tooltip(colors, "item"),
+            "tooltip": tooltip(colors, "item"),
             "series": [{
                 "type": "bar", "data": data, "barMaxWidth": 24,
                 "itemStyle": {"color": colors["series"], "borderRadius": [4, 4, 0, 0]},
@@ -179,10 +153,10 @@ def _rating_chart(weeks, today, colors):
             "animation": False,
             "grid": {"left": 28, "right": 16, "top": 24, "bottom": 24},
             "xAxis": {"type": "category", "data": [_week_label(w, today) for w in weeks],
-                      "boundaryGap": False, **_axis(colors, splitLine={"show": False})},
+                      "boundaryGap": False, **axis(colors, splitLine={"show": False})},
             "yAxis": {"type": "value", "min": 1, "max": 5, "interval": 1,
-                      **_axis(colors, axisLine={"show": False})},
-            "tooltip": _tooltip(colors, "axis"),
+                      **axis(colors, axisLine={"show": False})},
+            "tooltip": tooltip(colors, "axis"),
             "series": [{
                 "type": "line", "data": data, "connectNulls": False,
                 "lineStyle": {"color": colors["series"], "width": 2, "cap": "round", "join": "round"},
