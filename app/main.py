@@ -25,7 +25,7 @@ from app.services.photo_service import photo_file
 from app.pages import (
     login_page, tasks_page, add_task_page, groceries_page,
     review_page, feedback_page, users_page, manage_tasks_page, days_off_page, stats_page, help_page,
-    health_page, vitals_page, shifts_page,
+    health_page, vitals_page, shifts_page, invite_page,
 )
 
 
@@ -68,6 +68,12 @@ def login():
         ui.navigate.to(auth.home_page(user["role"]))
         return
     login_page.render()
+
+
+@ui.page("/invite/{token}")
+def invite(token: str):
+    """Create your own account with a link an admin sent: the only page besides /login open to anyone."""
+    invite_page.render(token)
 
 
 @ui.page("/tasks")

@@ -41,6 +41,10 @@ class Entry:
 
 
 CHANGELOG: list[Entry] = [
+    Entry(19, date(2026, 12, 27), "Invita con un enlace",
+          "En Usuarios, «Invitar con un enlace» crea un enlace de un solo uso: la persona, por ejemplo un "
+          "cuidador, elige su nombre y su contraseña y entra como Familiar.",
+          icon="link", roles=(ROLE_ADMIN,), link=("Ir a Usuarios", "/users")),
     Entry(18, date(2026, 12, 27), "Entrada y salida",
           {
               ROLE_ADMIN: "La ama de llaves registra su entrada y su salida en Tareas. Mira sus horas de cada "

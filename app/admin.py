@@ -20,7 +20,7 @@ from sqlalchemy import func
 from app.database import get_db
 from app.models import (
     ActiveShoppingItem, AgentKey, Ailment, BCRYPT_MAX_PASSWORD_BYTES, Caregiver, DoseLog, DoseReminder, GroceryItem,
-    MissedDoseAlert,
+    Invite, MissedDoseAlert,
     PushSubscription, ROLE_LABELS, ROLES, Task, Treatment, User, VitalSign, WorkShift,
 )
 from app.services.agent_key_service import create_key, list_keys, revoke_key
@@ -761,6 +761,7 @@ def delete_user() -> None:
                 for model in (DoseReminder, MissedDoseAlert):
                     db.query(model).filter(model.treatment_id.in_(treatment_ids)).delete()
             db.query(Caregiver).filter((Caregiver.person_id == u.id) | (Caregiver.caregiver_id == u.id)).delete()
+            db.query(Invite).filter(Invite.created_by_user_id == u.id).delete()
             # Doses and vital signs they noted for someone in their care stay, without their name
             db.query(DoseLog).filter(DoseLog.marked_by_user_id == u.id).update({"marked_by_user_id": None})
             db.query(VitalSign).filter(VitalSign.noted_by_user_id == u.id).update({"noted_by_user_id": None})
