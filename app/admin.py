@@ -19,7 +19,8 @@ from sqlalchemy import func
 
 from app.database import get_db
 from app.models import (
-    ActiveShoppingItem, AgentKey, Ailment, BCRYPT_MAX_PASSWORD_BYTES, DoseLog, DoseReminder, GroceryItem,
+    ActiveShoppingItem, AgentKey, Ailment, BCRYPT_MAX_PASSWORD_BYTES, Caregiver, DoseLog, DoseReminder, GroceryItem,
+    MissedDoseAlert,
     PushSubscription, ROLE_LABELS, ROLES, Task, Treatment, User,
 )
 from app.services.agent_key_service import create_key, list_keys, revoke_key
@@ -757,7 +758,11 @@ def delete_user() -> None:
             # Health information is nobody else's: it goes with the person.
             treatment_ids = [tid for (tid,) in db.query(Treatment.id).filter(Treatment.user_id == u.id)]
             if treatment_ids:
-                db.query(DoseReminder).filter(DoseReminder.treatment_id.in_(treatment_ids)).delete()
+                for model in (DoseReminder, MissedDoseAlert):
+                    db.query(model).filter(model.treatment_id.in_(treatment_ids)).delete()
+            db.query(Caregiver).filter((Caregiver.person_id == u.id) | (Caregiver.caregiver_id == u.id)).delete()
+            # Doses they marked for someone in their care stay, without their name
+            db.query(DoseLog).filter(DoseLog.marked_by_user_id == u.id).update({"marked_by_user_id": None})
             for model in (DoseLog, Treatment, Ailment, AgentKey, PushSubscription):
                 db.query(model).filter(model.user_id == u.id).delete()
             remember_deleted_id(db, u.id)

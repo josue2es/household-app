@@ -1,5 +1,4 @@
 """The Salud tab: your own entries, what the others see, and your agent's key (data: e2e/seed.py)."""
-import os
 import re
 
 from playwright.sync_api import expect
@@ -30,7 +29,7 @@ def test_a_private_treatment_stays_private_and_shared_ones_show(open_app, base_u
     rosa.get_by_role("button", name="Agregar tratamiento").click()
     rosa.get_by_label("Medicina o tratamiento").fill("Metformina 850 mg")
     rosa.get_by_label("Dosis").fill("1 tableta")
-    rosa.get_by_text("Solo para mí").click()
+    rosa.get_by_text("Solo para mí (la casa no lo ve)").click()
     rosa.get_by_role("button", name="Guardar").click()
     mine = rosa.locator(".hogar-row", has_text="Metformina 850 mg")
     expect(mine).to_be_visible()
@@ -195,6 +194,63 @@ def test_long_names_are_shown_whole(open_app, base_url):
     assert rosa.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
+def test_a_caregiver_follows_and_marks_the_doses(open_app, base_url):
+    leo = open_app("Leo")
+    open_page(leo, base_url + "/health")
+    for name, private in [("Salbutamol", False), ("Diario secreto", True)]:
+        leo.get_by_role("button", name="Agregar tratamiento").click()
+        leo.get_by_label("Medicina o tratamiento").fill(name)
+        leo.get_by_label("Horas de las tomas").fill("0:00")
+        if private:
+            leo.get_by_text("Solo para mí (la casa no lo ve)").click()
+        leo.get_by_role("button", name="Guardar").click()
+        expect(leo.locator("[data-dose]", has_text=name)).to_be_visible()
+
+    ana = open_app("Ana")
+    open_page(ana, base_url + "/health")
+    expect(ana.get_by_text("Salbutamol")).to_be_visible()   # shared with the house
+    expect(ana.get_by_text("A tu cuidado")).to_have_count(0)
+    expect(ana.locator("[data-dose]")).to_have_count(0)     # but not his doses
+
+    # Leo names Ana; her page follows by itself, though he hides his information
+    leo.get_by_role("button", name="Elegir quién me cuida").click()
+    leo.get_by_label("Persona").click()
+    leo.get_by_role("option", name="Ana").click()
+    leo.get_by_role("button", name="Guardar").click()
+    expect(leo.locator("[data-caregiver]", has_text="Ana")).to_be_visible()
+    leo.get_by_role("switch").click()
+    expect(leo.get_by_text("Ahora solo la ven tú y quien te cuida.")).to_be_visible()
+
+    expect(ana.get_by_text("Tomas de hoy de Leo")).to_be_visible(timeout=SOON)
+    expect(ana.get_by_text("A tu cuidado")).to_be_visible()
+    expect(ana.get_by_text("Diario secreto")).to_have_count(0)
+    dose = ana.locator("[data-dose$='-00:00']")
+    dose.get_by_role("button", name="Marcar como tomada").click()
+    expect(dose.get_by_text("la marcó Ana")).to_be_visible()
+    expect(leo.locator("[data-dose]", has_text="la marcó Ana")).to_be_visible(timeout=SOON)
+
+    ana.get_by_role("button", name="Anotar una toma").click()
+    ana.get_by_role("button", name="Anotar", exact=True).click()
+    expect(ana.locator("[data-dose$='-extra']")).to_be_visible()
+
+    # She can skip one too, and count what's left
+    dose.get_by_role("button", name="Deshacer toma").click()
+    dose.get_by_role("button", name="Omitir toma").click()
+    expect(dose.get_by_text("Omitida · la marcó Ana")).to_be_visible()
+    expect(ana.get_by_text("Últimos 7 días de Leo")).to_be_visible()
+    ana.get_by_role("button", name="Anotar cuántas quedan").click()
+    ana.get_by_label("Cuántas quedan", exact=True).last.fill("3")
+    ana.get_by_role("button", name="Guardar").click()
+    expect(ana.get_by_text("Se acaba · Quedan 3 (3 días)")).to_be_visible()
+
+    # Leo changes his mind
+    leo.get_by_role("button", name="Quitar cuidador").click()
+    leo.get_by_role("button", name="Quitar", exact=True).click()
+    expect(leo.locator("[data-caregiver]")).to_have_count(0)
+    expect(ana.get_by_text("Tomas de hoy de Leo")).to_have_count(0, timeout=SOON)
+    expect(ana.get_by_text("Salbutamol")).to_have_count(0)
+
+
 A_WEEK_OF_DOSES = """
 from datetime import datetime, timedelta
 from app.database import get_db
@@ -245,5 +301,3 @@ def test_skipping_a_dose_the_week_and_running_out(open_app, base_url):
     rosa.get_by_label("Cuántas quedan").fill("36")
     rosa.get_by_role("button", name="Guardar").click()
     expect(treatment.get_by_text("Quedan 36 (36 días)", exact=True)).to_be_visible()
-    if path := os.environ.get("HEALTH_SHOT"):
-        rosa.screenshot(path=path, full_page=True)

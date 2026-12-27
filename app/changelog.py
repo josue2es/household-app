@@ -41,10 +41,14 @@ class Entry:
 
 
 CHANGELOG: list[Entry] = [
-    Entry(14, date(2026, 12, 27), "Mejor control de tus tomas",
+    Entry(15, date(2026, 12, 27), "Mejor control de tus tomas",
           "En Salud puedes omitir una toma y ver cómo fueron tus últimos 7 días. Anota cuántas "
-          "pastillas te quedan y la app te avisa antes de que se acaben.",
+          "pastillas te quedan y la app te avisa antes de que se acaben. Quien te cuida también puede hacerlo.",
           icon="fact_check"),
+    Entry(14, date(2026, 12, 27), "Quién te cuida",
+          "En Salud puedes elegir quién te cuida: esa persona ve tus tomas del día, puede marcarlas y "
+          "recibe un aviso si una pasa 30 minutos sin marcar. Lo que marcas «Solo para mí» sigue siendo solo tuyo.",
+          icon="volunteer_activism"),
     Entry(13, date(2026, 12, 26), "Suplementos aparte",
           "En Salud, las tomas de tus tratamientos médicos van primero y las de tus suplementos "
           "después. Para pasar algo que ya tenías a suplementos, tócalo y elige «Suplemento».",

@@ -22,6 +22,8 @@ What is sent, and when:
   - every morning at PUSH_REMINDER_HOUR -> housekeepers, except on days off
   - at each dose time of a treatment, if not taken yet -> its owner
     (any role; a private treatment's name isn't shown on the lock screen)
+  - a dose still not marked 30 minutes after its time -> its owner's caregivers
+    (never about a private treatment)
 """
 import json
 import logging
@@ -265,11 +267,29 @@ def dose_reminders(now: datetime) -> int:
     return len(reminders)
 
 
+def missed_dose_alerts(now: datetime) -> int:
+    """
+    Tell the caregivers about the doses not marked in time (see
+    health_service.missed_doses). Called every minute by the web app;
+    returns how many doses it told about.
+    """
+    from app.services.health_service import missed_doses
+
+    with get_db() as db:
+        missed = missed_doses(db, now)
+    for m in missed:
+        # "Not marked" is all the app knows: it may have been taken
+        what = f"toma de las {m.time}" if m.hidden else f"{m.name} · toma de las {m.time}"
+        send(m.caregiver_ids, f"{m.person}: toma sin marcar", f"{what}. Revisa si ya la tomó y márcala en Salud.",
+             "/health", tag=f"missed-{m.treatment_id}-{m.time}", ttl=m.seconds_left)
+    return len(missed)
+
+
 def low_stock_reminders(now: datetime) -> int:
     """
-    Tell each person, once, which of their treatments are running out (see
+    Tell each person and their caregivers, once, which treatments are running out (see
     health_service.low_stock_alerts), by day only. Called every few minutes
-    by the web app; returns how many it sent.
+    by the web app; returns how many treatments it told about.
     """
     from app.services.health_service import low_stock_alerts, stock_label
 
@@ -284,4 +304,7 @@ def low_stock_reminders(now: datetime) -> int:
         body = ("Toca para ver cuánto queda." if a.private
                 else f"{stock_label(a.stock, a.days_left)}. Al comprar más, anótalo en Salud.")
         send([a.user_id], title, body, "/health", tag=f"stock-{a.treatment_id}")
+        if a.caregiver_ids:
+            send(a.caregiver_ids, f"{a.person}: se acaba su {what}" + ("" if a.hidden else f" {a.name}"),
+                 body, "/health", tag=f"stock-{a.treatment_id}")
     return len(alerts)
