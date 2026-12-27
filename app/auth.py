@@ -98,7 +98,8 @@ def authenticate(username: str, password: str) -> dict | None:
     no longer connected to a session that can load its data.
     """
     with get_db() as db:
-        user = db.query(User).filter(User.name == username, User.is_active.is_(True)).first()
+        user = db.query(User).filter(User.name == username, User.is_active.is_(True),
+                                     User.has_login.is_(True)).first()
         if user and user.check_password(password):
             # Copy what we need INTO A PLAIN DICT while session is still open
             return _user_dict(user)
@@ -116,9 +117,9 @@ def _user_dict(user: User) -> dict:
 
 
 def list_users() -> list[tuple[int, str, str]]:
-    """For the login dropdown: returns [(id, name, color), ...] of active users."""
+    """For the login dropdown: returns [(id, name, color), ...] of active users (not the profiles)."""
     with get_db() as db:
-        users = db.query(User).filter(User.is_active.is_(True)).order_by(User.name).all()
+        users = db.query(User).filter(User.is_active.is_(True), User.has_login.is_(True)).order_by(User.name).all()
         return [(u.id, u.name, u.avatar_color) for u in users]
 
 

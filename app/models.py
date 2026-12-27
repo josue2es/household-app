@@ -11,7 +11,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
-from sqlalchemy.sql.expression import false as sa_false
+from sqlalchemy.sql.expression import false as sa_false, true as sa_true
 import bcrypt
 
 from app.database import Base
@@ -92,6 +92,10 @@ class User(Base):
     # One of ROLES. Users that existed before roles were added became admins
     # (see the baseline migration, app/migrations/versions/0001_baseline.py).
     role = Column(String(20), nullable=False, default=ROLE_HOUSEKEEPER)
+    # False: a profile, someone who doesn't use the app (a small child, an older
+    # adult). They can't log in; their caregivers keep their health information
+    # (app/services/health_service.py). Setting a password gives them an account.
+    has_login = Column(Boolean, nullable=False, default=True, server_default=sa_true())
     # Deactivated users can't log in, but their history is kept.
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -110,11 +114,13 @@ class User(Base):
     # --- Password helpers (encapsulating bcrypt here keeps the rest of the code clean) ---
     def set_password(self, plain_password: str) -> None:
         """
-        Hash and store the password. Never store the plain text.
+        Hash and store the password. Never store the plain text. A profile
+        that gets one becomes an account.
         Raises ValueError if it is longer than BCRYPT_MAX_PASSWORD_BYTES.
         """
         salt = bcrypt.gensalt()
         self.password_hash = bcrypt.hashpw(plain_password.encode("utf-8"), salt).decode("utf-8")
+        self.has_login = True
 
     def check_password(self, plain_password: str) -> bool:
         """Verify a login attempt against the stored hash."""

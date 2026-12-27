@@ -194,6 +194,8 @@ def test_everything_goes_to_household_1_and_nothing_is_lost():
         treatment |= {"stock": None, "units_per_dose": 1, "low_stock_alerted": 0}  # migration 0012
     for dose in expected["dose_logs"]:
         dose |= {"marked_by_user_id": None, "skipped": 0, "units_used": None}  # 0011 and 0012
+    for person in expected["users"]:
+        person["has_login"] = 1  # migration 0013
     # When the dose times were set wasn't known: the day of the migration, here
     assert [t.pop("dose_times_since")[:4] >= "2026" for t in after["treatments"]] == [True]
     expected |= {"caregivers": [], "missed_dose_alerts": []}  # nobody gets access by migrating

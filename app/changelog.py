@@ -41,6 +41,10 @@ class Entry:
 
 
 CHANGELOG: list[Entry] = [
+    Entry(16, date(2026, 12, 27), "Cuida a quien no usa la app",
+          "En Salud, toca «Agregar a una persona» para llevar las tomas de un niño o un adulto mayor desde tu "
+          "cuenta. No necesita la suya, y los avisos de sus tomas te llegan a ti.",
+          icon="person_add"),
     Entry(15, date(2026, 12, 27), "Mejor control de tus tomas",
           "En Salud puedes omitir una toma y ver cómo fueron tus últimos 7 días. Anota cuántas "
           "pastillas te quedan y la app te avisa antes de que se acaben. Quien te cuida también puede hacerlo.",

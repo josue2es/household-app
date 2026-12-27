@@ -301,3 +301,48 @@ def test_skipping_a_dose_the_week_and_running_out(open_app, base_url):
     rosa.get_by_label("Cuántas quedan").fill("36")
     rosa.get_by_role("button", name="Guardar").click()
     expect(treatment.get_by_text("Quedan 36 (36 días)", exact=True)).to_be_visible()
+
+
+def test_adding_a_person_who_does_not_use_the_app(open_app, base_url):
+    rosa = open_app("Rosa")
+    open_page(rosa, base_url + "/health")
+    rosa.get_by_role("button", name="Agregar a una persona").click()
+    rosa.get_by_label("Nombre").fill("Tomás")
+    rosa.get_by_role("button", name="Guardar").click()
+    expect(rosa.get_by_text("A tu cuidado", exact=True)).to_be_visible()
+
+    # His treatment, from her account
+    rosa.get_by_role("button", name="Tratamiento", exact=True).click()
+    expect(rosa.get_by_text("Nuevo tratamiento de Tomás")).to_be_visible()
+    expect(rosa.get_by_text("Solo para mí (la casa no lo ve)")).to_be_hidden()
+    rosa.get_by_label("Medicina o tratamiento").fill("Salbutamol")
+    rosa.get_by_label("Horas de las tomas").fill("0:00")
+    rosa.get_by_role("button", name="Guardar").click()
+    expect(rosa.get_by_text("Tomas de hoy de Tomás")).to_be_visible()
+    dose = rosa.locator("[data-dose$='-00:00']")
+    dose.get_by_role("button", name="Marcar como tomada").click()
+    expect(dose.get_by_text("Tomada a las")).to_be_visible()
+
+    # Changing it
+    rosa.locator(".hogar-row--tappable", has_text="Salbutamol").click()
+    rosa.get_by_label("Dosis").fill("2 inhalaciones")
+    rosa.get_by_role("button", name="Guardar").click()
+    expect(rosa.locator(".hogar-row--tappable", has_text="2 inhalaciones")).to_be_visible()
+
+    # Nobody else sees him in Salud, until Rosa adds Marta
+    marta = open_app("Marta")
+    open_page(marta, base_url + "/health")
+    expect(marta.get_by_text("Agregar a una persona")).to_be_visible()
+    expect(marta.get_by_text("Salbutamol")).to_have_count(0)
+    rosa.get_by_role("button", name="Editar perfil").click()
+    rosa.get_by_label("Agregar a otro cuidador").click()
+    rosa.get_by_role("option", name="Marta").click()
+    expect(marta.get_by_text("Tomas de hoy de Tomás")).to_be_visible(timeout=SOON)
+
+    # He isn't an account
+    login = open_app()
+    expect(login.get_by_text("Rosa")).to_be_visible()
+    expect(login.get_by_text("Tomás")).to_have_count(0)
+    ana = open_app("Ana")
+    open_page(ana, base_url + "/users")
+    expect(ana.get_by_text("A cuidado, sin cuenta")).to_be_visible()

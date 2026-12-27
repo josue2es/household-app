@@ -5,6 +5,8 @@ From the web, admins manage manager, housekeeper and family accounts only
 (MANAGED_ROLES). Admin accounts are managed with the Admin CLI
 (`python -m app.admin`), so nobody can lock the admins out from the web.
 """
+import secrets
+
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,7 @@ from app.models import (
 MANAGED_ROLES = [ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_FAMILY]
 
 MIN_PASSWORD_LENGTH = 6
+MAX_NAME = 50  # the column's size in app/models.py
 
 # app_state: the highest id of a deleted user (see next_user_id)
 LAST_DELETED_ID_KEY = "last_deleted_user_id"
@@ -68,15 +71,40 @@ def remember_deleted_id(db: Session, user_id: int) -> None:
     state.value = str(max(int(state.value), user_id))
 
 
-def create_user(db: Session, name: str, role: str, avatar_color: str, password: str) -> User:
-    """Create a manager, housekeeper or family account. Raises ValueError with a message for the user."""
+def _free_name(db: Session, name: str, user_id: int | None = None) -> str:
+    """The name without outer spaces, if nobody else (but user_id) has it. Raises ValueError."""
     name = name.strip()
     if not name:
         raise ValueError("Escribe un nombre")
+    if len(name) > MAX_NAME:
+        raise ValueError(f"El nombre puede tener hasta {MAX_NAME} caracteres")
+    if db.query(User).filter(func.lower(User.name) == name.lower(), User.id != user_id).first():
+        raise ValueError(f"Ya existe alguien llamado '{name}' (puede estar desactivado)")
+    return name
+
+
+def create_profile(db: Session, name: str, household_id: int) -> User:
+    """Someone who doesn't use the app: no login, nor a password anyone knows. Raises ValueError."""
+    name = _free_name(db, name)
+    user_id = next_user_id(db)
+    user = User(id=user_id, household_id=household_id, name=name, role=ROLE_FAMILY,
+                avatar_color=AVATAR_COLORS[user_id % len(AVATAR_COLORS)], is_active=True)
+    user.set_password(secrets.token_urlsafe(32))
+    user.has_login = False
+    db.add(user)
+    db.flush()
+    return user
+
+
+def rename_profile(db: Session, user: User, name: str) -> None:
+    user.name = _free_name(db, name, user.id)
+
+
+def create_user(db: Session, name: str, role: str, avatar_color: str, password: str) -> User:
+    """Create a manager, housekeeper or family account. Raises ValueError with a message for the user."""
+    name = _free_name(db, name)
     if role not in MANAGED_ROLES:
         raise ValueError("Rol no válido")
-    if db.query(User).filter(func.lower(User.name) == name.lower()).first():
-        raise ValueError(f"Ya existe un usuario llamado '{name}'")
     problem = password_problem(password)
     if problem:
         raise ValueError(problem)

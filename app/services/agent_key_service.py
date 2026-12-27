@@ -41,7 +41,7 @@ def create_key(db: Session, user_id: int, label: str) -> tuple[AgentKey, str]:
     if len(label) > MAX_LABEL:
         raise ValueError(f"El nombre puede tener hasta {MAX_LABEL} caracteres")
     user = db.get(User, user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or not user.has_login:
         raise ValueError("Usuario no encontrado")
 
     key = KEY_PREFIX + secrets.token_urlsafe(32)
