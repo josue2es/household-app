@@ -3,7 +3,8 @@ Salud — each person's treatments and ailments, and what the others share.
 
 Your doses of the day come first, to tick off as you take them (the medical
 treatments', then the supplements'), and those of the people in your care;
-then your own entries, to add, change, end or delete; then those of
+then your own entries, to add, change, end or delete, and
+your vital signs (their charts are in vitals_page); then those of
 the rest of the household that you may see (see health_service for who sees
 what). Each person's AI agent can keep their entries up to date through the
 MCP server, with a key made at the bottom of this page.
@@ -15,13 +16,15 @@ from nicegui import ui
 from app.database import get_db
 from app.live import LiveView
 from app.models import KIND_MEDICAL, KIND_SUPPLEMENT, SOURCE_AGENT
+from app.pages.vitals_page import render_vital_rows, vital_dialog
 from app.services import health_service as hs
+from app.services import vitals_service as vs
 from app.services.agent_key_service import create_key, list_keys, revoke_key
 from app.services.check_service import local_today
 from app.services.task_service import LOCAL_TZ, WEEKDAY_NAMES
 from app.ui_helpers import (
     check_circle_button, confirm_dialog, empty_state, format_day, local_time, mobile_layout, pill,
-    require_role, section_title, show_error, show_success, tour_target,
+    require_role, save_change as _save, section_title, show_error, show_success, tour_target,
 )
 
 # How many finished entries each history shows
@@ -113,6 +116,8 @@ def _load(user_id: int) -> tuple[list[dict], list[dict], list[hs.DoseSlot], dict
                 "doses": hs.care_doses_for_day(db, user_id, p.user_id, today) if p.in_my_care else [],
                 "treatments": [_treatment_row(t, today) for t in p.treatments],
                 "ailments": [_ailment_row(a, today) for a in p.ailments],
+                # Only yours and of those in your care, like the doses
+                "vitals": vs.recent(db, p.user_id, by=user_id) if p.is_me or p.in_my_care else {},
             }
             for p in household
         ]
@@ -174,6 +179,16 @@ def _build_page(user: dict, refresh):
             "outline color=primary no-caps"
         ).classes("w-full"), "health-add-ailment")
 
+        section_title("Tus signos vitales")
+        if me["vitals"]:
+            with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+                render_vital_rows(me["vitals"], me["id"])
+        ui.button("Anotar una medición", icon="add", on_click=lambda: _vital_dialog(me, refresh)).props(
+            "outline color=primary no-caps").classes("w-full")
+        if not me["vitals"]:
+            ui.label("Presión, glucosa, peso y temperatura, con su gráfica. Solo las ven tú y quien te cuida.").classes(
+                "text-xs text-muted px-1 -mt-2")
+
         _render_history(me, refresh, editable=True)
 
     # --- The people in your care ---
@@ -222,13 +237,21 @@ def _build_page(user: dict, refresh):
     _render_agent_keys(user, keys, refresh)
 
 
+def _vital_dialog(person: dict, refresh):
+    """Note a reading of this person: you, or someone in your care. It starts on what was measured last."""
+    items = [r for readings in person["vitals"].values() for r in readings]
+    latest = max(items, key=lambda r: r.at, default=None)
+    vital_dialog(None, refresh, person=None if person["is_me"] else person, last=items,
+                 **({"kind": latest.kind} if latest else {}))
+
+
 def _render_caregivers(care: dict, refresh):
     """Who looks after you: only you name them."""
     section_title("Quién te cuida", len(care["mine"]) or None)
     with ui.card().classes("w-full p-4 gap-3"):
         ui.label(
-            "Quien elijas ve tus tratamientos, suplementos y dolencias (aunque los ocultes a los demás), puede "
-            "marcar tus tomas y anotar cuántas quedan, y recibe un aviso si una pasa 30 minutos sin marcar "
+            "Quien elijas ve tus tratamientos, suplementos, dolencias y signos vitales (aunque los ocultes a los "
+            "demás), puede marcar tus tomas, anotar cuántas quedan y tus mediciones, y recibe un aviso si una pasa 30 minutos sin marcar "
             "o si algo se acaba. No ve lo que marcas "
             "«Solo para mí» ni puede cambiar lo que anotas."
         ).classes("text-xs text-muted")
@@ -361,6 +384,7 @@ def _render_person(person: dict, refresh):
                               on_stock=on_stock)
         for a in current_a:
             _render_ailment(a, refresh, editable=person["managed"], person=person)
+        render_vital_rows(person["vitals"], person["id"])
         _render_history(person, refresh, editable=person["managed"], profile=person if person["managed"] else None)
         if person["managed"]:
             with ui.row().classes("w-full gap-1 px-3 py-2"):
@@ -368,9 +392,12 @@ def _render_person(person: dict, refresh):
                     ("Tratamiento", lambda: _treatment_dialog(None, refresh, KIND_MEDICAL, person)),
                     ("Suplemento", lambda: _treatment_dialog(None, refresh, KIND_SUPPLEMENT, person)),
                     ("Dolencia", lambda: _ailment_dialog(None, refresh, person)),
+                    ("Medición", lambda: _vital_dialog(person, refresh)),
                 ):
                     ui.button(label, icon="add", on_click=add).props("flat dense no-caps color=primary")
         elif person["in_my_care"]:
+            ui.button("Medición", icon="add", on_click=lambda: _vital_dialog(person, refresh)).props(
+                "flat dense no-caps color=primary").classes("self-start mx-3 mt-2")
             ui.button("Dejar de cuidar", icon="person_remove", on_click=lambda: confirm_dialog(
                 f"¿Dejar de cuidar a {person['name']}?",
                 "Dejas de ver sus tomas y de recibir avisos. Para volver, tiene que elegirte de nuevo.",
@@ -634,23 +661,6 @@ def _number(value: float | None) -> str:
     return "" if value is None else f"{value:g}".replace(".", ",")
 
 
-def _save(change, message: str, dialog, refresh) -> None:
-    """Run `change(db, user_id)` for the logged-in person, then close the dialog (if any) and refresh; show what went wrong."""
-    current = require_role()
-    if current is None:
-        return
-    try:
-        with get_db() as db:
-            change(db, current["id"])
-    except ValueError as e:
-        show_error(str(e))
-        return
-    if dialog is not None:
-        dialog.close()
-    show_success(message)
-    refresh()
-
-
 def _stock_inputs(t: dict | None):
     """The two fields to count what's left of a treatment."""
     with ui.row().classes("w-full gap-2 no-wrap"):
@@ -832,7 +842,7 @@ def _render_agent_keys(user: dict, keys: list[dict], refresh):
                 ui.label("Conectar tu agente").classes("font-medium")
                 ui.label(
                     "Tu asistente de IA (Claude, por ejemplo) puede anotar aquí tus tratamientos, "
-                    "suplementos y dolencias cuando se los cuentes. Dale una clave: con ella solo puede ver y "
+                    "suplementos, dolencias y signos vitales cuando se los cuentes. Dale una clave: con ella solo puede ver y "
                     "cambiar lo tuyo, y hacer lo que tú puedes hacer en la app."
                 ).classes("text-xs text-muted")
         for key in keys:

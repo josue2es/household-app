@@ -235,19 +235,20 @@ USERS = Tour("usuarios", "Usuarios", "Crear las cuentas de la casa y cambiar sus
 
 # ---------- Salud (everyone) ----------
 
-HEALTH = Tour("salud", "Tu salud", "Tus tratamientos, suplementos y dolencias, quién los ve, y tu agente.",
+HEALTH = Tour("salud", "Tu salud", "Tus tratamientos, dolencias y signos vitales, quién los ve, y tu agente.",
               "medical_services", (
     Step(None, "nav-health", "Salud",
          "Aquí llevas tus tratamientos médicos, suplementos y dolencias, y ves lo que comparten los demás de la casa.",
          tap=True, tap_hint="Toca «Salud»"),
     Step("/health", "health-mine", "Lo tuyo",
          "Anota cada medicina o suplemento con su dosis y a qué horas la tomas: la app te avisa a cada hora y "
-         "aquí marcas cada toma, o la omites. Anota también lo que sientes. Toca uno para cambiarlo, o para "
+         "aquí marcas cada toma, o la omites. Anota también lo que sientes, y tu presión, glucosa, peso o "
+         "temperatura para ver su gráfica. Toca un tratamiento para cambiarlo, o para "
          "marcar que ya terminó: queda en tu historial."),
     Step("/health", "health-hide", "Tú decides quién lo ve",
          "La casa ve lo tuyo, menos lo que marques «Solo para mí» al anotarlo. Activa esto para "
          "ocultarlo todo. Solo tú puedes cambiar lo tuyo. Debajo puedes elegir quién te cuida: verá "
-         "tus tomas, podrá marcarlas y le avisamos si una queda sin marcar."),
+         "tus tomas y mediciones, podrá anotarlas y le avisamos si una queda sin marcar."),
     Step("/health", "health-agent", "Tu agente",
          "Crea una clave para que tu asistente de IA anote aquí lo que le cuentes. Lo que él "
          "escribe lleva la etiqueta «Agente»."),

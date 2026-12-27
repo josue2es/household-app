@@ -107,6 +107,8 @@ Each person keeps their **medical treatments** (a medicine with its dose, how of
 
 **Running out.** With **Cuántas quedan** (tablets, ml…) and **Cuántas por toma** filled in, each dose taken lowers the count (undoing it gives it back). When less than 7 days are left at its dose times (or fewer than 5 doses, without fixed times), and that isn't enough until its end date, the treatment shows *Se acaba* and one [notification](#notifications) goes out. After buying more, change **Cuántas quedan** to the new total. Caregivers see and update the count too, and get the notification.
 
+**Vital signs.** **Anotar una medición** notes a blood pressure (mmHg), glucose (mg/dL, fasting or after a meal), weight (kg or lb) or temperature (°C), with its date and time. **Salud** shows the last one of each with a small line; tap it for its chart (30 days, 3 months, 1 year or everything) and the list of readings, to change or delete them. If weights were noted in both units, the chart uses the last one's. Like the doses, they're only shown to their owner and their caregivers, never to the household; one marked **Solo para mí** isn't shown to the caregivers either. Caregivers can note readings too, and change or delete the ones they noted (all of them, for someone without an account). The app only refuses impossible numbers: it doesn't say whether a reading is normal.
+
 **Who sees what.** The household sees everyone's entries, except:
 
 - an entry marked **Solo para mí** (private): only its owner sees it, admins included;
@@ -117,9 +119,10 @@ Each person keeps their **medical treatments** (a medicine with its dose, how of
 - sees the person's treatments, supplements and ailments, even if the person hides them from the household, except the ones marked **Solo para mí**;
 - sees the person's doses of the day and their last 7 days on their own **Salud**, and can mark, skip or undo them (the page says who marked each one) and note an extra dose;
 - sees how many units are left of each treatment, and can update the count;
+- sees the person's vital signs with their charts, and can note new ones;
 - gets a [notification](#notifications) when a dose isn't marked 30 minutes after its time, and when a treatment is running out.
 
-Apart from marking or skipping doses and updating how many units are left, caregivers can't add, change or delete the person's entries. Only the person can name a caregiver: an admin can't do it for them, since that would open their health information without their knowing. The person or the caregiver can end it at any time.
+Apart from marking or skipping doses, updating how many units are left and noting vital signs, caregivers can't add, change or delete the person's entries. Only the person can name a caregiver: an admin can't do it for them, since that would open their health information without their knowing. The person or the caregiver can end it at any time.
 
 **People who don't use the app.** Under **A quién cuidas**, anyone (any role) can tap **Agregar a una persona** to add a child or an older adult with just a name: a *profile*, with no login or password. Whoever adds them becomes their caregiver, and a profile's caregivers do everything for it: add, change and delete its treatments, supplements and ailments, mark its doses, rename it, choose other caregivers, or put it away. They also get the reminder at each dose time, and the alert if it isn't marked. The household doesn't see a profile's entries unless a caregiver ticks **La casa también puede ver su información**. Profiles don't appear on the login page and can't be given tasks or agent keys. On **Usuarios** an admin sees their names, can reactivate one that was put away, and can give one an account by creating a password: from then on that person manages their own entries, and their caregivers keep only what's described above. A profile always keeps at least one caregiver; if the last one's account is deactivated, only that password opens it again.
 
@@ -127,7 +130,7 @@ Only the owner can change their entries (a profile's caregivers, theirs), in the
 
 **Your agent.** At the bottom of **Salud**, **Crear una clave** makes a personal key for the person's AI agent (shown once; only its hash is stored). With it, the agent connects to the [MCP server](#mcp-server-ai-agent-access) as that person: it reads and updates only their health information (not that of the people they care for), and can only do what their role can do in the app. A key stops working when it's removed from that list, when it's revoked with the [Admin CLI](#agent-keys), or when its person is deactivated.
 
-Code: `app/pages/health_page.py`, `app/services/health_service.py`, `app/services/agent_key_service.py`.
+Code: `app/pages/health_page.py`, `app/pages/vitals_page.py`, `app/services/health_service.py`, `app/services/vitals_service.py`, `app/services/agent_key_service.py`.
 
 ### Notifications
 
@@ -602,6 +605,9 @@ Health tools (a person's own key only, on their own information):
 | `skip_dose(treatment_id, time, day)` | The person chose not to take the dose of `time` |
 | `undo_dose(dose_id)` | Unmark a dose marked (taken or skipped) by mistake |
 | `get_dose_history(treatment_id, days)` | For each day it was going: dose times taken and missed, extra doses; and the totals |
+| `log_vital_sign(kind, value, diastolic, unit, measured_at, moment, notes, private)` | Note a `pressure`, `glucose`, `weight` or `temperature`; now by default |
+| `get_vital_signs(kind, days)` | The readings of one kind, oldest first |
+| `delete_vital_sign(reading_id)` | Remove one noted by mistake |
 
 `add_treatment` and `update_treatment` also take `kind` (`"medical"`, the default, or `"supplement"`), `dose_times` (`"08:00, 20:00"`), `reminders`, `stock` (units left; `-1` stops counting) and `units_per_dose`; `get_my_health` includes `today_doses`.
 
@@ -806,6 +812,7 @@ SQLite file: `data/household.db`
 | `dose_logs` | The doses taken: day, dose time (empty for an extra dose) and when it was marked |
 | `dose_reminders` | The dose reminders already sent, so each is sent once |
 | `ailments` | What each person felt, from and until when, and how strong |
+| `vital_signs` | Each person's blood pressure, glucose, weight and temperature readings, with when they were measured and the caregiver who noted them |
 | `agent_keys` | Each person's [agent keys](#agent-keys) (only their hash) |
 
 Every table except `households` has a `household_id`: the home each row belongs to. The app still serves a single home, so it is always 1. Names of people and products are unique within a home, not in the whole database.

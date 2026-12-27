@@ -364,10 +364,19 @@ body {
   overflow: hidden;
 }
 
-/* ---------- Charts (stats page) ---------- */
+/* Four choices side by side on a small phone */
+.hogar-toggle--tight .q-btn {
+  flex: 1 1 auto;   /* a longer word takes more room */
+  padding-left: 4px;
+  padding-right: 4px;
+  font-size: 13px;
+}
+
+/* ---------- Charts (stats and vital signs) ---------- */
 
 :root {
   --chart-series: #4f46e5;   /* checked with the dataviz validator, >= 3:1 on the card */
+  --chart-series2: #0d9488;  /* the second line; the same in dark mode (app/charts.py) */
   --chart-track: #e0e7ff;    /* a lighter step of the same hue */
 }
 
