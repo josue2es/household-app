@@ -2,7 +2,7 @@
 
 A mobile-first web app for managing household chores and the grocery shopping list. Designed to be used from a phone, either in the browser or [installed as an app](#installing-the-app-pwa) on the home screen.
 
-Four kinds of users share it: admins, a manager (supervisor) who reviews the housekeeper's work, the housekeeper, who proves part of her work with photos every day, and family members (children and others who live in the house). Each person also keeps track of their treatments and ailments on **Salud**, which their own AI agent can update. See [Roles](#roles).
+Four kinds of users share it: admins, a manager (supervisor) who reviews the housekeeper's work, the housekeeper, who proves part of her work with photos every day, and family members (children and others who live in the house). Each person also keeps track of their medical treatments, supplements and ailments on **Salud**, which their own AI agent can update. See [Roles](#roles).
 
 Built with Python, [NiceGUI](https://nicegui.io/), and SQLite. Deployed via Docker.
 
@@ -99,7 +99,7 @@ If several housekeepers have accounts, they share the same daily checks and feed
 
 ### Salud (Health)
 
-Each person keeps their **medical treatments** (a medicine with its dose, how often, what it's for, from and until when, and its dose times), their **supplements** (the same fields, for what they take daily on a nutritionist's advice or their own choice) and their **ailments** (what they felt, from and until when, how strong: leve, moderada, fuerte). The two are listed apart, medical treatments first; to move one to the other list, tap it and choose *Tratamiento médico* or *Suplemento*. Tap one to change it, end it (*Terminar hoy*, *Ya pasó*: it moves to the history) or delete it.
+Each person keeps their **medical treatments** (a medicine with its dose, how often, what it's for, from and until when, and its dose times), their **supplements** (the same fields, for what they take daily on a nutritionist's advice or their own choice) and their **ailments** (what they felt, from and until when, how strong: leve, moderada, fuerte). Medical treatments and supplements are listed apart, medical treatments first; to move an entry to the other list, tap it and choose *Tratamiento médico* or *Suplemento*. Tap one to change it, end it (*Terminar hoy*, *Ya pasó*: it moves to the history) or delete it.
 
 **Doses.** A treatment or supplement can have **dose times** (*Horas de las tomas*: `08:00, 16:00, 24:00`; empty for a medicine taken as needed). Each day it's going, every dose time is listed at the top, under **Tomas de hoy: tratamiento médico** and then **Tomas de hoy: suplementos**: tap its circle when you take it (↶ undoes it); a dose whose time has come shows *Pendiente*. *Anotar una toma* (in the treatment) logs an extra dose. With **Recordarme a esas horas** on, a [notification](#notifications) arrives at each time the dose isn't marked yet. Doses are only shown to their owner.
 
@@ -349,10 +349,16 @@ To update to the latest code:
 
 ```bash
 cd ~/household-app
+.venv/bin/python -m app.backup   # the restart may change the database: keep a copy from before
 git pull
 uv sync --locked --no-dev
 sudo systemctl restart household-app household-app-mcp
+journalctl -u household-app -u household-app-mcp --since "5 min ago" | grep "Running upgrade"
 ```
+
+The last command lists the database [migrations](#database) that were applied; it shows nothing when the update had none.
+
+Don't run `docker compose up` on this machine as well: it's the other way to run the same app, on the same `data/` folder. If you did by mistake, `docker compose down --rmi local` removes its container, network and image, and leaves `data/` and `.env` alone.
 
 If an update changes the files in `deploy/` (or you move the repo folder), repeat steps 4 and 5. The [Admin CLI](#admin-cli) works as usual: `uv run python -m app.admin` from the repo folder.
 
@@ -551,8 +557,8 @@ Health tools (a person's own key only, on their own information):
 
 | Tool | Purpose |
 |---|---|
-| `get_my_health` | The person's treatments and ailments, with their ids, and whether they hide them from the household |
-| `add_treatment(name, dose, schedule, reason, start_date, end_date, notes, private)` | A new treatment; dates as `YYYY-MM-DD` |
+| `get_my_health` | The person's treatments and supplements (told apart by `kind`) and ailments, with their ids, and whether they hide them from the household |
+| `add_treatment(name, dose, schedule, reason, start_date, end_date, notes, private)` | A new treatment or supplement (see `kind` below); dates as `YYYY-MM-DD` |
 | `update_treatment(treatment_id, …)` | Change the fields given (a date given as `""` is cleared) |
 | `end_treatment(treatment_id, end_date)` | It's over (today by default); it stays in the history |
 | `delete_treatment(treatment_id)` | Remove one entered by mistake |
@@ -762,6 +768,11 @@ SQLite file: `data/household.db`
 | `app_state` | Small values kept across restarts (the day of the last morning reminder) |
 | `grocery_items` | Item catalog with purchase counts for autocomplete sorting |
 | `active_shopping_list` | Current shopping list (pending and purchased entries), with an optional note per item |
+| `treatments` | Each person's medical treatments and supplements (`kind`: `medical` or `supplement`), with their dose times, dates and whether they're private |
+| `dose_logs` | The doses taken: day, dose time (empty for an extra dose) and when it was marked |
+| `dose_reminders` | The dose reminders already sent, so each is sent once |
+| `ailments` | What each person felt, from and until when, and how strong |
+| `agent_keys` | Each person's [agent keys](#agent-keys) (only their hash) |
 
 Every table except `households` has a `household_id`: the home each row belongs to. The app still serves a single home, so it is always 1. Names of people and products are unique within a home, not in the whole database.
 

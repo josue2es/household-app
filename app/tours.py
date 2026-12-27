@@ -235,7 +235,7 @@ USERS = Tour("usuarios", "Usuarios", "Crear las cuentas de la casa y cambiar sus
 
 # ---------- Salud (everyone) ----------
 
-HEALTH = Tour("salud", "Tu salud", "Tus tratamientos y dolencias, quién los ve, y tu agente.",
+HEALTH = Tour("salud", "Tu salud", "Tus tratamientos, suplementos y dolencias, quién los ve, y tu agente.",
               "medical_services", (
     Step(None, "nav-health", "Salud",
          "Aquí llevas tus tratamientos médicos, suplementos y dolencias, y ves lo que comparten los demás de la casa.",
