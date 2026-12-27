@@ -329,16 +329,21 @@ def test_nothing_is_missed_before_the_dose_times_were_set(users):
     """A medicine taken for months, noted today, must not start with a week of missed doses."""
     rosa = users[ROLE_HOUSEKEEPER]
     amox = treatment(rosa, times="00:00", start_date=local_today() - timedelta(days=90))
+
+    def missed_before_today(db):
+        # Not today's: just after midnight, a dose noted now is due right away
+        return sum(len(d["missed"]) for d in hs.dose_history(db, rosa, amox)["days"][:-1])
+
     with get_db() as db:
-        assert hs.dose_history(db, rosa, amox)["due"] == 0
-        assert hs.adherence(db, [db.get(Treatment, amox)]) == {}
+        assert missed_before_today(db) == 0
     times_set(amox, days_ago=30)
     with get_db() as db:
-        assert hs.dose_history(db, rosa, amox)["due"] == 7
-        hs.update_treatment(db, rosa, amox, name="Otro nombre", dose_times="0:00")  # the same times
+        assert missed_before_today(db) == 6
         assert hs.adherence(db, [db.get(Treatment, amox)])[amox]["due"] == 7
+        hs.update_treatment(db, rosa, amox, name="Otro nombre", dose_times="0:00")  # the same times
+        assert missed_before_today(db) == 6
         hs.update_treatment(db, rosa, amox, dose_times="0:01")
-        assert hs.dose_history(db, rosa, amox)["due"] == 0
+        assert missed_before_today(db) == 0
 
 
 # ---------- Stock ----------
