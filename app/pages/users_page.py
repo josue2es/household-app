@@ -4,11 +4,17 @@ Users page — the admin creates and manages manager, housekeeper and family acc
 Admin accounts are listed but managed with the Admin CLI only
 (see user_service.py).
 """
+from datetime import timezone
+
 from nicegui import ui
 
 from app.database import get_db
 from app.models import ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_LABELS
-from app.ui_helpers import mobile_layout, require_role, show_error, show_success, tour_target
+from app.ui_helpers import (
+    confirm_dialog, format_day, mobile_layout, require_role, show_error, show_success, tour_target,
+)
+from app.services.invite_service import cancel_invite, create_invite, pending_invites
+from app.services.task_service import LOCAL_TZ
 from app.services.user_service import (
     MANAGED_ROLES,
     AVATAR_COLORS,
@@ -39,10 +45,26 @@ def _build_page(refresh_fn):
             (u.id, u.name, u.role, u.avatar_color, u.is_active, u.has_login)
             for u in list_users(db)
         ]
+        invites = [(i.id, i.label, i.expires_at.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ))
+                   for i in pending_invites(db)]
 
     tour_target(ui.button(
         "Nuevo usuario", icon="person_add", on_click=lambda: _new_user_dialog(refresh_fn)
     ).classes("w-full").props("color=primary"), "users-add")
+    ui.button("Invitar con un enlace", icon="link", on_click=lambda: _invite_dialog(refresh_fn)).classes(
+        "w-full").props("outline color=primary")
+    for invite_id, label, expires in invites:
+        with ui.card().classes("w-full p-3").props("data-invite"):
+            with ui.row().classes("w-full items-center gap-3 no-wrap"):
+                ui.icon("link", size="24px").classes("text-muted")
+                with ui.column().classes("gap-0 flex-1 min-w-0 hogar-wrap"):
+                    ui.label(f"Invitación para {label}").classes("font-medium")
+                    ui.label(f"Sin usar · vence el {format_day(expires.date())} a las {expires:%H:%M}").classes(
+                        "text-xs text-muted")
+                ui.button(icon="close", on_click=lambda i=invite_id: confirm_dialog(
+                    "¿Anular esta invitación?", "El enlace deja de funcionar ahora mismo.", "Anular",
+                    lambda: _apply(lambda db: cancel_invite(db, i), "Invitación anulada", refresh_fn),
+                )).props("flat round dense color=subtle aria-label='Anular invitación'")
 
     for user_id, name, role, color, is_active, has_login in users:
         _render_user_card(user_id, name, role, color, is_active, has_login, refresh_fn)
@@ -154,6 +176,59 @@ def _color_picker(initial: str) -> dict:
 
     swatches()
     return chosen
+
+
+def _invite_dialog(refresh_fn):
+    """Make a link for someone to create their own account, and show it once."""
+    made = {"yes": False}
+    with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
+        ui.label("Invitar con un enlace").classes("text-base font-semibold")
+        body = ui.column().classes("w-full gap-3")
+
+        async def create():
+            admin = require_role(ROLE_ADMIN)
+            if admin is None:
+                return
+            # The address the admin is using: the server doesn't know its public one
+            origin = await ui.run_javascript("window.location.origin", timeout=5)
+            try:
+                with get_db() as db:
+                    _, token = create_invite(db, admin["id"], label.value or "")
+            except ValueError as e:
+                show_error(str(e))
+                return
+            made["yes"] = True
+            body.clear()
+            with body:
+                _show_link(f"{origin}/invite/{token}", dialog)
+
+        with body:
+            label = ui.input("¿Para quién es?", placeholder="Carmen, cuidadora").classes("w-full").props(
+                "outlined dense maxlength=50")
+            ui.label("Elegirá su nombre y contraseña. Entra como Familiar: ve las compras, sus propias tareas y "
+                     "lo que la casa comparte en Salud.").classes("text-xs text-muted")
+            with ui.row().classes("w-full gap-2 mt-1"):
+                ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
+                ui.button("Crear enlace", on_click=create).classes("flex-1").props("color=primary")
+
+    def on_hide():
+        # Redrawing the list earlier would close the dialog before the link is copied
+        dialog.delete()
+        if made["yes"]:
+            refresh_fn()
+
+    dialog.on("hide", on_hide)
+    dialog.open()
+
+
+def _show_link(link: str, dialog):
+    ui.label("Envíaselo solo a esa persona. No se vuelve a mostrar.").classes("text-sm font-medium")
+    ui.label(link).classes("w-full p-3 rounded-lg bg-gray-100 font-mono text-xs break-all").props("data-invite-link")
+    ui.button("Copiar", icon="content_copy", on_click=lambda: (
+        ui.clipboard.write(link), ui.notify("Enlace copiado", type="positive", position="top")
+    )).props("flat no-caps color=primary").classes("self-start -ml-2")
+    ui.label("Sirve una sola vez y vence en 3 días. Puedes anularlo en esta página.").classes("text-xs text-muted")
+    ui.button("Listo", on_click=dialog.close).classes("w-full").props("color=primary")
 
 
 def _new_user_dialog(refresh_fn):

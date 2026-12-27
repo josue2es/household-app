@@ -409,6 +409,23 @@ class AgentKey(Base):
         return f"<AgentKey {self.hint}… of user {self.user_id}>"
 
 
+class Invite(Base):
+    """
+    A one-use link to create an account (see app/services/invite_service.py).
+    Only a hash of its token is kept. closed_at: used or cancelled.
+    """
+    __tablename__ = "invites"
+
+    id = Column(Integer, primary_key=True)
+    household_id = household_column()
+    label = Column(String(50), nullable=False)                    # who it's for: "Carmen, enfermera"
+    token_hash = Column(String(64), nullable=False, unique=True)  # sha256 of the token, in hex
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False)
+    closed_at = Column(DateTime, nullable=True)
+
+
 # ============================================================
 # HEALTH  (the Salud page: treatments and ailments of each person)
 # ============================================================

@@ -198,7 +198,7 @@ def test_everything_goes_to_household_1_and_nothing_is_lost():
         person["has_login"] = 1  # migration 0013
     # When the dose times were set wasn't known: the day of the migration, here
     assert [t.pop("dose_times_since")[:4] >= "2026" for t in after["treatments"]] == [True]
-    expected |= {"caregivers": [], "missed_dose_alerts": [], "vital_signs": [], "work_shifts": []}  # nobody gets access by migrating
+    expected |= {"caregivers": [], "missed_dose_alerts": [], "vital_signs": [], "work_shifts": [], "invites": []}  # nobody gets access by migrating
     assert after == expected
     with engine.connect() as conn:
         assert conn.execute(text("PRAGMA foreign_key_check")).all() == []

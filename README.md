@@ -72,6 +72,8 @@ The Spanish names are in `ROLE_LABELS` in `app/models.py`.
 
 **Usuarios** (admins): create a manager, housekeeper or family account (name, role, color, password), and from each account's ⋮ menu change its password, switch it to another of those roles, or deactivate it. A deactivated user can't log in (and is logged out right away), but their history is kept; they can be activated again. Admin accounts are managed only with the [Admin CLI](#admin-cli), so nobody can lock the admins out from the web.
 
+**Invitar con un enlace** (admins, on **Usuarios**) makes a link for someone to create their own account, for example an outside caregiver: they open it, choose their name and password, and enter as *Familiar* (an admin can change the role later). The link works once, expires after 3 days, can be cancelled from the same page, and stops working if the admin who made it is deactivated or stops being an admin. Only its hash is stored, so it's shown just once. It uses the address the admin has the app open on: make it from the public one, not from a local IP. (`app/services/invite_service.py`, `app/pages/invite_page.py`)
+
 Users that existed before roles were added became admins automatically on the first start of this version.
 
 ---
@@ -665,7 +667,7 @@ uv run python -m app.admin --update  # update mode: existing records are overwri
 
 ### User management
 
-There is no sign-up page. Create the first admin through the CLI; after that, admins can create manager and housekeeper accounts from the **Usuarios** page in the app (admin accounts are always created here):
+There is no open sign-up page: people are created here, by an admin on **Usuarios**, or with an invite link. Create the first admin through the CLI; after that, admins can create manager and housekeeper accounts from the **Usuarios** page in the app (admin accounts are always created here):
 
 ```
 1. Manage users → 2. Create new user
