@@ -280,7 +280,7 @@ def test_deleting_a_user_deletes_their_health_and_keys(monkeypatch, capsys, user
     from app.services import health_service as hs
     from app.services.agent_key_service import create_key
 
-    from app.models import DoseLog, DoseReminder
+    from app.models import Caregiver, DoseLog, DoseReminder, MissedDoseAlert
     from factories import local_today
 
     with get_db() as db:
@@ -290,14 +290,22 @@ def test_deleting_a_user_deletes_their_health_and_keys(monkeypatch, capsys, user
         hs.add_ailment(db, users[ROLE_HOUSEKEEPER], name="Gripe")
         hs.add_treatment(db, users[ROLE_MANAGER], name="Vitamina D")
         create_key(db, users[ROLE_HOUSEKEEPER], "Agente")
+        # Rosa and Marta look after each other, and Rosa marked a dose of Marta's
+        hs.add_caregiver(db, users[ROLE_HOUSEKEEPER], users[ROLE_MANAGER])
+        hs.add_caregiver(db, users[ROLE_MANAGER], users[ROLE_HOUSEKEEPER])
+        db.add(MissedDoseAlert(treatment_id=metformina, day=local_today(), slot="08:00"))
+        hierro = hs.add_treatment(db, users[ROLE_MANAGER], name="Hierro").id
+        hs.take_dose(db, users[ROLE_MANAGER], hierro, by=users[ROLE_HOUSEKEEPER])
 
     feed_inputs(monkeypatch, ["3", "Rosa"])
     admin.delete_user()
     with get_db() as db:
         assert db.get(User, users[ROLE_HOUSEKEEPER]) is None
-        assert [t.name for t in db.query(Treatment)] == ["Vitamina D"]  # Marta's stays
+        assert [t.name for t in db.query(Treatment)] == ["Vitamina D", "Hierro"]  # Marta's stay
         assert db.query(Ailment).count() == 0 and db.query(AgentKey).count() == 0
-        assert db.query(DoseLog).count() == 0 and db.query(DoseReminder).count() == 0
+        assert [log.marked_by_user_id for log in db.query(DoseLog)] == [None]  # Marta's dose, without Rosa's name
+        assert db.query(DoseReminder).count() == 0 and db.query(MissedDoseAlert).count() == 0
+        assert db.query(Caregiver).count() == 0
 
 
 def test_the_cli_offers_the_family_role(monkeypatch):

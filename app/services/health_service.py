@@ -9,6 +9,14 @@ Who sees what:
 - Only the owner (in the app, or their agent with their key) can add,
   change or delete their entries.
 
+Caregivers: a person can name others in the household who look after them
+(a child's parent, an older adult's relative). Only the person names them,
+not even an admin can; either side can end it. A caregiver sees the
+person's entries even when they hide them from the household, sees and
+marks their doses, and is told when one isn't marked in time
+(missed_doses; sent by push_service). Private entries stay out of all of it.
+Caring for someone gives nothing to the caregiver's agent.
+
 A treatment is medical (prescribed for an ailment) or a supplement
 (`kind`). Both work the same way; the Salud page lists them apart.
 
@@ -18,7 +26,7 @@ Salud page can say which ones the agent wrote.
 Doses: a treatment can have dose times ("08:00", "20:00"). Each day it's
 current, each time is a dose to take; taking one is a DoseLog. Extra doses
 (taken as needed, outside the times) are logged too, with no time. Only
-the owner sees their doses. At each time, if the dose isn't taken yet,
+the owner and their caregivers see the doses. At each time, if the dose isn't taken yet,
 the owner gets a reminder (due_reminders; sent by push_service).
 """
 import re
@@ -30,7 +38,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
-    KIND_MEDICAL, KIND_SUPPLEMENT, SOURCE_AGENT, SOURCE_APP, Ailment, DoseLog, DoseReminder, Treatment, User,
+    KIND_MEDICAL, KIND_SUPPLEMENT, SOURCE_AGENT, SOURCE_APP, Ailment, Caregiver, DoseLog, DoseReminder,
+    MissedDoseAlert, Treatment, User,
 )
 from app.services.check_service import local_today
 from app.services.task_service import LOCAL_TZ
@@ -48,6 +57,10 @@ MAX_DOSE_TIMES = 12
 # A reminder is sent from its time until this much later; after that (the
 # app was off, say) it's too late to be useful, and it's skipped.
 REMINDER_WINDOW = timedelta(minutes=30)
+# A dose still not marked this long after its time counts as missed: the
+# caregivers are told, unless ALERT_WINDOW more has passed (the app was off).
+MISSED_AFTER = timedelta(minutes=30)
+ALERT_WINDOW = timedelta(hours=2)
 _TIME_RE = re.compile(r"^(\d{1,2})[:.h](\d{2})$")
 
 # A treatment's state on a given day
@@ -58,11 +71,11 @@ FINISHED = "finished"    # it ended
 
 # ---------- Who sees what ----------
 
-def can_see(viewer_id: int, owner: User, entry: Treatment | Ailment) -> bool:
-    """Whether this person may see this entry (see the module's docstring)."""
+def can_see(viewer_id: int, owner: User, entry: Treatment | Ailment, *, cares: bool = False) -> bool:
+    """Whether this person may see this entry (see the module's docstring). cares: they're the owner's caregiver."""
     if owner.id == viewer_id:
         return True
-    return not owner.health_private and not entry.private
+    return not entry.private and (cares or not owner.health_private)
 
 
 @dataclass
@@ -73,36 +86,38 @@ class PersonHealth:
     avatar_color: str
     is_me: bool
     hides_all: bool                      # they hide their health information from the others
+    in_my_care: bool = False             # the viewer is their caregiver
     treatments: list[Treatment] = field(default_factory=list)
     ailments: list[Ailment] = field(default_factory=list)
 
 
 def household_health(db: Session, viewer_id: int) -> list[PersonHealth]:
     """
-    The viewer first, then everyone else who has something the viewer may
-    see, by name. Entries are newest first.
+    The viewer first, then the people in their care, then everyone else who
+    has something the viewer may see, by name. Entries are newest first.
     """
+    in_care = {u.id for u in people_in_care(db, viewer_id)}
     users = db.query(User).filter(User.is_active.is_(True)).order_by(User.name).all()
     treatments = db.query(Treatment).order_by(Treatment.start_date.desc().nullslast(), Treatment.id.desc()).all()
     ailments = db.query(Ailment).order_by(Ailment.started_on.desc(), Ailment.id.desc()).all()
 
     people = {
-        u.id: PersonHealth(u.id, u.name, u.avatar_color, u.id == viewer_id, bool(u.health_private))
+        u.id: PersonHealth(u.id, u.name, u.avatar_color, u.id == viewer_id, bool(u.health_private), u.id in in_care)
         for u in users
     }
     by_id = {u.id: u for u in users}
     for t in treatments:
         owner = by_id.get(t.user_id)
-        if owner is not None and can_see(viewer_id, owner, t):
+        if owner is not None and can_see(viewer_id, owner, t, cares=owner.id in in_care):
             people[owner.id].treatments.append(t)
     for a in ailments:
         owner = by_id.get(a.user_id)
-        if owner is not None and can_see(viewer_id, owner, a):
+        if owner is not None and can_see(viewer_id, owner, a, cares=owner.id in in_care):
             people[owner.id].ailments.append(a)
 
     me = [p for p in people.values() if p.is_me]
-    others = [p for p in people.values() if not p.is_me and (p.treatments or p.ailments)]
-    return me + others
+    others = [p for p in people.values() if not p.is_me and (p.in_my_care or p.treatments or p.ailments)]
+    return me + sorted(others, key=lambda p: not p.in_my_care)  # stable: by name within each group
 
 
 def own_health(db: Session, user_id: int) -> tuple[list[Treatment], list[Ailment]]:
@@ -122,13 +137,74 @@ def set_health_private(db: Session, user_id: int, private: bool) -> None:
     user.health_private = private
 
 
+# ---------- Caregivers ----------
+
+def caregivers_of(db: Session, person_id: int) -> list[User]:
+    """The active people who look after this person, by name."""
+    return (db.query(User).join(Caregiver, Caregiver.caregiver_id == User.id)
+            .filter(Caregiver.person_id == person_id, User.is_active.is_(True)).order_by(User.name).all())
+
+
+def people_in_care(db: Session, caregiver_id: int) -> list[User]:
+    """The active people this person looks after, by name."""
+    return (db.query(User).join(Caregiver, Caregiver.person_id == User.id)
+            .filter(Caregiver.caregiver_id == caregiver_id, User.is_active.is_(True)).order_by(User.name).all())
+
+
+def possible_caregivers(db: Session, person_id: int) -> list[User]:
+    """Who this person could name: the active people of their household who don't look after them yet."""
+    person = db.get(User, person_id)
+    if person is None:
+        return []
+    already = {u.id for u in caregivers_of(db, person_id)}
+    users = (db.query(User).filter(User.is_active.is_(True), User.household_id == person.household_id,
+                                   User.id != person_id).order_by(User.name))
+    return [u for u in users if u.id not in already]
+
+
+def add_caregiver(db: Session, person_id: int, caregiver_id: int) -> None:
+    """This person names someone who looks after them. Call it only for the person themselves."""
+    if person_id == caregiver_id:
+        raise ValueError("Elige a otra persona")
+    person, caregiver = db.get(User, person_id), db.get(User, caregiver_id)
+    if (person is None or caregiver is None or not caregiver.is_active
+            or caregiver.household_id != person.household_id):
+        raise ValueError("Usuario no encontrado")
+    if db.get(Caregiver, {"person_id": person_id, "caregiver_id": caregiver_id}) is None:
+        db.add(Caregiver(person_id=person_id, caregiver_id=caregiver_id, household_id=person.household_id))
+        db.flush()
+
+
+def remove_caregiver(db: Session, person_id: int, caregiver_id: int, *, by: int) -> None:
+    """End it, right away. `by` is who asks: the person or the caregiver, nobody else."""
+    row = db.get(Caregiver, {"person_id": person_id, "caregiver_id": caregiver_id})
+    if row is None or by not in (person_id, caregiver_id):
+        raise ValueError("No se encontró ese cuidador")
+    db.delete(row)
+    db.flush()
+
+
+def is_caregiver(db: Session, caregiver_id: int, person_id: int) -> bool:
+    return any(u.id == person_id for u in people_in_care(db, caregiver_id))
+
+
+def _check_may_mark(db: Session, by: int | None, treatment: Treatment) -> None:
+    """The owner (by=None) or their caregiver; to anyone else, and for private ones, it reads as not found."""
+    if by is None or by == treatment.user_id:
+        return
+    if treatment.private or not is_caregiver(db, by, treatment.user_id):
+        raise ValueError("No se encontró ese registro")
+
+
 def health_fingerprint(db: Session) -> tuple:
     """Changes whenever something the Salud page shows changes (app/live.py)."""
     def summary(model):
         return db.query(func.count(model.id), func.max(model.id), func.max(model.updated_at)).one()
     hidden = tuple(uid for (uid,) in db.query(User.id).filter(User.health_private.is_(True)).order_by(User.id))
     doses = db.query(func.count(DoseLog.id), func.max(DoseLog.id)).one()
-    return tuple(summary(Treatment)), tuple(summary(Ailment)), hidden, tuple(doses)
+    care = tuple(tuple(row) for row in db.query(Caregiver.person_id, Caregiver.caregiver_id)
+                 .order_by(Caregiver.person_id, Caregiver.caregiver_id))
+    return tuple(summary(Treatment)), tuple(summary(Ailment)), hidden, tuple(doses), care
 
 
 # ---------- State on a given day ----------
@@ -321,7 +397,7 @@ def end_treatment(db: Session, owner_id: int, treatment_id: int, day: date | str
 def delete_treatment(db: Session, owner_id: int, treatment_id: int) -> None:
     """Delete it, with its doses and reminders (end_treatment keeps them)."""
     treatment = _owned(db, Treatment, treatment_id, owner_id)
-    for model in (DoseLog, DoseReminder):
+    for model in (DoseLog, DoseReminder, MissedDoseAlert):
         db.query(model).filter(model.treatment_id == treatment.id).delete()
     db.delete(treatment)
     db.flush()
@@ -412,6 +488,7 @@ class DoseSlot:
     kind: str                   # the treatment's
     log_id: int | None = None   # the DoseLog, when taken
     taken_at: datetime | None = None  # UTC-naive, as stored
+    marked_by: str | None = None      # the caregiver who marked it; None: the person themselves
 
     @property
     def taken(self) -> bool:
@@ -429,7 +506,9 @@ def doses_for_day(db: Session, owner_id: int, day: date | None = None) -> list[D
     """
     day = day or local_today()
     treatments = {t.id: t for t in db.query(Treatment).filter(Treatment.user_id == owner_id)}
-    logs = db.query(DoseLog).filter(DoseLog.user_id == owner_id, DoseLog.day == day).order_by(DoseLog.taken_at)
+    logs = db.query(DoseLog).filter(DoseLog.user_id == owner_id, DoseLog.day == day).order_by(DoseLog.taken_at).all()
+    marker_ids = {log.marked_by_user_id for log in logs if log.marked_by_user_id}
+    names = {u.id: u.name for u in db.query(User).filter(User.id.in_(marker_ids))} if marker_ids else {}
     taken = {}
     extras = []
     for log in logs:
@@ -437,7 +516,8 @@ def doses_for_day(db: Session, owner_id: int, day: date | None = None) -> list[D
         if t is None:
             continue
         if log.slot is None or log.slot not in (t.dose_times or []):
-            extras.append(DoseSlot(t.id, t.name, t.dose, None, t.private, t.kind, log.id, log.taken_at))
+            extras.append(DoseSlot(t.id, t.name, t.dose, None, t.private, t.kind, log.id, log.taken_at,
+                                   names.get(log.marked_by_user_id)))
         else:
             taken[(t.id, log.slot)] = log
 
@@ -448,18 +528,28 @@ def doses_for_day(db: Session, owner_id: int, day: date | None = None) -> list[D
         for time in t.dose_times or []:
             log = taken.get((t.id, time))
             slots.append(DoseSlot(t.id, t.name, t.dose, time, t.private, t.kind,
-                                  log.id if log else None, log.taken_at if log else None))
+                                  log.id if log else None, log.taken_at if log else None,
+                                  names.get(log.marked_by_user_id) if log else None))
     slots.sort(key=lambda s: (s.time, s.name.lower()))
     return slots + extras
 
 
+def care_doses_for_day(db: Session, caregiver_id: int, person_id: int, day: date | None = None) -> list[DoseSlot]:
+    """The doses of someone in this caregiver's care, as doses_for_day, without the private treatments'."""
+    if not is_caregiver(db, caregiver_id, person_id):
+        return []
+    return [d for d in doses_for_day(db, person_id, day) if not d.private]
+
+
 def take_dose(db: Session, owner_id: int, treatment_id: int, time: str | None = None, *,
-              day: date | str | None = None, source: str = SOURCE_APP) -> DoseLog:
+              day: date | str | None = None, source: str = SOURCE_APP, by: int | None = None) -> DoseLog:
     """
     Mark a dose as taken now: the one of `time` (one of its dose times), or
-    an extra dose when `time` is None or empty. Raises ValueError.
+    an extra dose when `time` is None or empty. `by`: who marks it, when it's
+    the owner's caregiver. Raises ValueError.
     """
     treatment = _owned(db, Treatment, treatment_id, owner_id)
+    _check_may_mark(db, by, treatment)
     day = _date(day, "Día") or local_today()
     if day > local_today():
         raise ValueError("No se puede marcar una toma de un día que no ha llegado")
@@ -478,17 +568,19 @@ def take_dose(db: Session, owner_id: int, treatment_id: int, time: str | None = 
         if already:
             raise ValueError(f"La toma de las {slot} ya está marcada")
     log = DoseLog(treatment_id=treatment.id, user_id=owner_id, day=day, slot=slot,
-                  taken_at=datetime.utcnow(), source=_source(source))
+                  taken_at=datetime.utcnow(), source=_source(source),
+                  marked_by_user_id=by if by != owner_id else None)
     db.add(log)
     db.flush()
     return log
 
 
-def untake_dose(db: Session, owner_id: int, log_id: int) -> None:
-    """Undo a dose marked by mistake."""
+def untake_dose(db: Session, owner_id: int, log_id: int, *, by: int | None = None) -> None:
+    """Undo a dose marked by mistake. `by`: who undoes it, when it's the owner's caregiver."""
     log = db.get(DoseLog, log_id)
     if log is None or log.user_id != owner_id:
         raise ValueError("No se encontró esa toma")
+    _check_may_mark(db, by, db.get(Treatment, log.treatment_id))
     db.delete(log)
     db.flush()  # the session doesn't autoflush: later queries in it must not see it
 
@@ -578,3 +670,59 @@ def due_reminders(db: Session, now: datetime) -> list[Reminder]:
             reminders.append(Reminder(t.user_id, t.id, t.name, t.dose, time, t.private, t.kind,
                                       int((at + REMINDER_WINDOW - now).total_seconds())))
     return reminders
+
+
+# ---------- Missed doses (for the caregivers) ----------
+
+@dataclass
+class MissedDose:
+    caregiver_ids: list[int]
+    person: str
+    treatment_id: int
+    name: str
+    dose: str
+    time: str
+    hidden: bool       # the person hides their health information: don't name the medicine
+    seconds_left: int  # until ALERT_WINDOW ends: after that, it must not arrive
+
+
+def missed_doses(db: Session, now: datetime) -> list[MissedDose]:
+    """
+    The doses to tell caregivers about now (`now` in local time): each dose
+    time of a current treatment passed MISSED_AFTER ago (and at most
+    ALERT_WINDOW more) and still not marked. Not the private treatments'.
+    It doesn't depend on the person's own reminders (they may have no phone).
+    Recorded as sent, so each is told once.
+    """
+    missed = []
+    treatments = (db.query(Treatment).join(User, User.id == Treatment.user_id)
+                  .filter(Treatment.private.is_(False), User.is_active.is_(True),
+                          Treatment.user_id.in_(db.query(Caregiver.person_id))).all())
+    for t in treatments:
+        # Yesterday too: the 23:45 dose is missed after midnight
+        for day in (now.date() - timedelta(days=1), now.date()):
+            if not t.dose_times or not is_current_on(t, day):
+                continue
+            for time in t.dose_times:
+                hour, minute = map(int, time.split(":"))
+                at = datetime(day.year, day.month, day.day, hour, minute, tzinfo=now.tzinfo)
+                since = at + MISSED_AFTER
+                if not (since <= now < since + ALERT_WINDOW):
+                    continue
+                if t.created_at and t.created_at.replace(tzinfo=timezone.utc) > at:
+                    continue  # noted after that time: nobody missed it
+                taken = db.query(DoseLog.id).filter(DoseLog.treatment_id == t.id, DoseLog.day == day,
+                                                    DoseLog.slot == time).first()
+                caregiver_ids = [u.id for u in caregivers_of(db, t.user_id)]
+                if taken or not caregiver_ids:
+                    continue
+                try:
+                    with db.begin_nested():  # a savepoint: a duplicate only undoes itself
+                        db.add(MissedDoseAlert(treatment_id=t.id, day=day, slot=time))
+                        db.flush()
+                except IntegrityError:
+                    continue  # already sent
+                missed.append(MissedDose(caregiver_ids, t.user.name, t.id, t.name, t.dose, time,
+                                         bool(t.user.health_private),
+                                         int((since + ALERT_WINDOW - now).total_seconds())))
+    return missed

@@ -92,7 +92,10 @@ mcp = MCPServer(
         "mistake, and get_dose_history "
         "shows how they have been taking it.\n\n"
         "Privacy. The household can see each person's health information unless an entry is "
-        "private, or the person hides all of it (set_health_hidden). Ask before sharing "
+        "private, or the person hides all of it (set_health_hidden). Those the person named as their "
+        "caregivers in the app still see what isn't private, and may have marked a dose for them. "
+        "You can't reach the health information of the people this person cares for: that's only in "
+        "the app. Ask before sharing "
         "something sensitive, and mark it private if they want."
     ),
 )

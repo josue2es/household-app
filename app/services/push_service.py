@@ -22,6 +22,8 @@ What is sent, and when:
   - every morning at PUSH_REMINDER_HOUR -> housekeepers, except on days off
   - at each dose time of a treatment, if not taken yet -> its owner
     (any role; a private treatment's name isn't shown on the lock screen)
+  - a dose still not marked 30 minutes after its time -> its owner's caregivers
+    (never about a private treatment)
 """
 import json
 import logging
@@ -260,3 +262,21 @@ def dose_reminders(now: datetime) -> int:
         # that's off must not get it hours later.
         send([r.user_id], title, body, "/health", tag=f"dose-{r.treatment_id}-{r.time}", ttl=r.seconds_left)
     return len(reminders)
+
+
+def missed_dose_alerts(now: datetime) -> int:
+    """
+    Tell the caregivers about the doses not marked in time (see
+    health_service.missed_doses). Called every minute by the web app;
+    returns how many doses it told about.
+    """
+    from app.services.health_service import missed_doses
+
+    with get_db() as db:
+        missed = missed_doses(db, now)
+    for m in missed:
+        # "Not marked" is all the app knows: it may have been taken
+        what = f"toma de las {m.time}" if m.hidden else f"{m.name} · toma de las {m.time}"
+        send(m.caregiver_ids, f"{m.person}: toma sin marcar", f"{what}. Revisa si ya la tomó y márcala en Salud.",
+             "/health", tag=f"missed-{m.treatment_id}-{m.time}", ttl=m.seconds_left)
+    return len(missed)

@@ -447,6 +447,8 @@ class DoseLog(Base):
     slot = Column(String(5), nullable=True)
     taken_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     source = Column(String(10), nullable=False, default=SOURCE_APP)
+    # The caregiver who marked it; None: the person themselves (or their agent).
+    marked_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
 
     def __repr__(self):
         return f"<DoseLog treatment={self.treatment_id} {self.day} {self.slot or 'extra'}>"
@@ -461,6 +463,31 @@ class DoseReminder(Base):
     slot = Column(String(5), primary_key=True)
     household_id = household_column()
     sent_at = Column(DateTime, default=datetime.utcnow)
+
+
+class MissedDoseAlert(Base):
+    """A dose not marked in time that the person's caregivers were told about: once each."""
+    __tablename__ = "missed_dose_alerts"
+
+    treatment_id = Column(Integer, ForeignKey("treatments.id"), primary_key=True)
+    day = Column(Date, primary_key=True)
+    slot = Column(String(5), primary_key=True)
+    household_id = household_column()
+    sent_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Caregiver(Base):
+    """
+    `caregiver_id` looks after `person_id`: they see the person's health
+    information, mark their doses and hear about missed ones. The person
+    names them. See app/services/health_service.py.
+    """
+    __tablename__ = "caregivers"
+
+    person_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    caregiver_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    household_id = household_column()
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class Ailment(Base):

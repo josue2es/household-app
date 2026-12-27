@@ -191,6 +191,9 @@ def test_everything_goes_to_household_1_and_nothing_is_lost():
     expected = {table: [row | {"household_id": 1} for row in rows] for table, rows in before.items()}
     for treatment in expected["treatments"]:
         treatment["kind"] = "medical"  # migration 0010
+    for log in expected["dose_logs"]:
+        log["marked_by_user_id"] = None  # migration 0011
+    expected |= {"caregivers": [], "missed_dose_alerts": []}  # nobody gets access by migrating
     assert after == expected
     with engine.connect() as conn:
         assert conn.execute(text("PRAGMA foreign_key_check")).all() == []

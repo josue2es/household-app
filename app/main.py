@@ -231,6 +231,17 @@ def dose_reminders() -> None:
 
 nicegui_app.timer(60, lambda: run.io_bound(dose_reminders))
 
+
+def missed_dose_alerts() -> None:
+    """Tell caregivers about doses not marked in time (see push_service.missed_dose_alerts)."""
+    try:
+        push_service.missed_dose_alerts(datetime.now(LOCAL_TZ))
+    except Exception:
+        logging.getLogger("household.push").exception("Missed dose alerts failed")
+
+
+nicegui_app.timer(60, lambda: run.io_bound(missed_dose_alerts))
+
 # `storage_secret` is required for app.storage.user. In production set via env var.
 STORAGE_SECRET = os.environ.get("STORAGE_SECRET", "dev-secret-change-me")
 
