@@ -48,8 +48,8 @@ from actions import log_in, open_page, wait_until_connected  # noqa: E402
 from app import changelog  # noqa: E402
 from app.database import get_db  # noqa: E402
 from app.models import (  # noqa: E402
-    ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, CheckDraw, GroceryItem, Task, TaskCheck,
-    TaskLog, User,
+    ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, CheckDraw, DoseLog, GroceryItem, Task,
+    TaskCheck, TaskLog, User,
 )
 from app.services import health_service as hs  # noqa: E402
 from app.services.check_service import KIND_INSPECTION, KIND_PHOTO, local_today  # noqa: E402
@@ -192,13 +192,22 @@ def seed_family(photos: dict[str, bytes]) -> None:
             hs.add_caregiver(db, person.id, ana.id)
         month_ago = today - timedelta(days=30)
         pressure = hs.add_treatment(db, elena.id, name="Losartán 50 mg", dose="1 tableta", reason="Presión alta",
-                                    schedule="Mañana y noche", dose_times="08:00, 20:00", reminders=True,
+                                    schedule="Mañana y noche", dose_times="08:00, 20:00", reminders=True, stock=11,
                                     start_date=month_ago)
         sugar = hs.add_treatment(db, elena.id, name="Metformina 850 mg", dose="1 tableta", reason="Diabetes",
                                  schedule="Con el almuerzo", dose_times="12:30", reminders=True, start_date=month_ago)
         calcium = hs.add_treatment(db, elena.id, name="Calcio con vitamina D", dose="1 cápsula", kind="supplement",
                                    schedule="Con el desayuno", dose_times="08:00", start_date=month_ago)
-        assert sugar.id
+        # Their last week: all taken, except one dose missed and one skipped
+        for treatment in (pressure, sugar, calcium):
+            treatment.dose_times_since = local(month_ago, 7)
+            for ago in range(1, 7):
+                for at in treatment.dose_times:
+                    if (treatment, ago, at) == (pressure, 4, "20:00"):
+                        continue
+                    day, hour = today - timedelta(days=ago), int(at[:2])
+                    db.add(DoseLog(treatment_id=treatment.id, user_id=elena.id, day=day, slot=at,
+                                   taken_at=local(day, hour, 40), skipped=(treatment, ago) == (sugar, 2)))
         for treatment in (pressure, calcium):
             hs.take_dose(db, elena.id, treatment.id, "08:00").taken_at = local(today, 8, 4)
         hs.add_ailment(db, elena.id, name="Dolor de rodilla", severity=1, started_on=today - timedelta(days=3))
@@ -284,8 +293,10 @@ def main() -> None:
             ana = phone("Ana")
             shot(ana, "estadisticas", "/stats")
             shot(ana, "compras", "/groceries")
-            shot(ana, "salud-cuidado", "/health")
-            shot(phone("Elena"), "salud", "/health")
+            shot(ana, "salud-cuidado", "/health", scroll_to="Últimos 7 días de Elena")
+            elena = phone("Elena")
+            shot(elena, "salud", "/health")
+            shot(elena, "salud-semana", scroll_to="Últimos 7 días")
         finally:
             app.terminate()
             app.wait(timeout=10)
