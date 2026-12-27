@@ -49,9 +49,9 @@ from app import changelog  # noqa: E402
 from app.database import get_db  # noqa: E402
 from app.models import (  # noqa: E402
     ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, CheckDraw, DoseLog, GroceryItem, Task,
-    TaskCheck, TaskLog, User,
+    TaskCheck, TaskLog, User, WorkShift,
 )
-from app.services import health_service as hs  # noqa: E402
+from app.services import health_service as hs, vitals_service as vs  # noqa: E402
 from app.services.check_service import KIND_INSPECTION, KIND_PHOTO, local_today  # noqa: E402
 from app.services.grocery_service import add_to_active_list, get_active_list, set_note  # noqa: E402
 from app.services.photo_service import save_photo  # noqa: E402
@@ -150,6 +150,14 @@ def seed_family(photos: dict[str, bytes]) -> None:
                           ("Lavar cortinas", today.replace(day=1) - timedelta(days=3))]:
             db.add(TaskLog(task_id=tasks[name].id, user_id=rosa.id, completed_at=local(day, 15)))
 
+        # --- Hours: two weeks (Thursdays off), and today's entry ---
+        for ago in range(1, 15):
+            day = today - timedelta(days=ago)
+            if day.weekday() != 3:
+                db.add(WorkShift(user_id=rosa.id, started_at=local(day, 7, 52 + ago % 7),
+                                 ended_at=local(day, 15 + ago % 2, 5 + ago % 11)))
+        db.add(WorkShift(user_id=rosa.id, started_at=local(today, 7, 58)))
+
         # --- Photo checks: the past ones rated, today's half done ---
         def check(ago, kind, slot, task, photo=None, rating=None, comment=""):
             day = today - timedelta(days=ago)
@@ -215,6 +223,11 @@ def seed_family(photos: dict[str, bytes]) -> None:
                          schedule="Cada 8 horas, por 7 días", start_date=today - timedelta(days=2),
                          end_date=today + timedelta(days=4), dose_times="06:00, 14:00, 22:00")
         hs.take_dose(db, leo.id, antibiotic.id, "06:00", by=ana.id).taken_at = local(today, 6, 10)
+        # Elena's blood pressure, noted by Ana every other day
+        for i, (high, low) in enumerate([(148, 92), (145, 90), (146, 91), (141, 88), (143, 89), (138, 86), (139, 87),
+                                         (135, 85), (137, 84), (133, 84), (134, 83), (130, 82), (132, 83), (128, 81)]):
+            vs.add_reading(db, elena.id, vs.VITAL_PRESSURE, high, low, by=ana.id,
+                           at=datetime.combine(today - timedelta(days=27 - 2 * i), datetime.min.time()).replace(hour=8, minute=15))
         hs.add_ailment(db, leo.id, name="Dolor de garganta", severity=2, started_on=today - timedelta(days=3))
 
 
@@ -292,11 +305,15 @@ def main() -> None:
             shot(phone("Marta"), "revision", "/review")
             ana = phone("Ana")
             shot(ana, "estadisticas", "/stats")
+            today = local_today()  # early in the week there's little to see: show the last one
+            week = today if today.weekday() > 2 else today - timedelta(days=7)
+            shot(ana, "horas", f"/shifts?week={week - timedelta(days=week.weekday())}")
             shot(ana, "compras", "/groceries")
             shot(ana, "salud-cuidado", "/health", scroll_to="Últimos 7 días de Elena")
             elena = phone("Elena")
             shot(elena, "salud", "/health")
-            shot(elena, "salud-semana", scroll_to="Últimos 7 días")
+            shot(elena, "signos", "/health/vitals?kind=pressure")
+            shot(elena, "salud-semana", "/health", scroll_to="Últimos 7 días")
         finally:
             app.terminate()
             app.wait(timeout=10)
