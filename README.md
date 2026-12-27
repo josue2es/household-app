@@ -103,7 +103,9 @@ If several housekeepers have accounts, they share the same daily checks and feed
 
 Each person keeps their **medical treatments** (a medicine with its dose, how often, what it's for, from and until when, and its dose times), their **supplements** (the same fields, for what they take daily on a nutritionist's advice or their own choice) and their **ailments** (what they felt, from and until when, how strong: leve, moderada, fuerte). Medical treatments and supplements are listed apart, medical treatments first; to move an entry to the other list, tap it and choose *Tratamiento médico* or *Suplemento*. Tap one to change it, end it (*Terminar hoy*, *Ya pasó*: it moves to the history) or delete it.
 
-**Doses.** A treatment or supplement can have **dose times** (*Horas de las tomas*: `08:00, 16:00, 24:00`; empty for a medicine taken as needed). Each day it's going, every dose time is listed at the top, under **Tomas de hoy: tratamiento médico** and then **Tomas de hoy: suplementos**: tap its circle when you take it (↶ undoes it); a dose whose time has come shows *Pendiente*. *Anotar una toma* (in the treatment) logs an extra dose. With **Recordarme a esas horas** on, a [notification](#notifications) arrives at each time the dose isn't marked yet. Doses are only shown to their owner and their caregivers.
+**Doses.** A treatment or supplement can have **dose times** (*Horas de las tomas*: `08:00, 16:00, 24:00`; empty for a medicine taken as needed). Each day it's going, every dose time is listed at the top, under **Tomas de hoy: tratamiento médico** and then **Tomas de hoy: suplementos**: tap its circle when you take it, or **Omitir** when you choose not to (↶ undoes either); a dose whose time has come shows *Pendiente*. *Anotar una toma* (in the treatment) logs an extra dose. With **Recordarme a esas horas** on, a [notification](#notifications) arrives at each time the dose isn't marked yet. **Últimos 7 días** shows, for each treatment with dose times, how many doses were taken and how each day went (taken, some missed, missed, skipped); it counts from when the dose times were last set. Doses, and this summary, are only shown to their owner and their caregivers.
+
+**Running out.** With **Cuántas quedan** (tablets, ml…) and **Cuántas por toma** filled in, each dose taken lowers the count (undoing it gives it back). When less than 7 days are left at its dose times (or fewer than 5 doses, without fixed times), and that isn't enough until its end date, the treatment shows *Se acaba* and one [notification](#notifications) goes out. After buying more, change **Cuántas quedan** to the new total. Caregivers see and update the count too, and get the notification.
 
 **Who sees what.** The household sees everyone's entries, except:
 
@@ -113,10 +115,11 @@ Each person keeps their **medical treatments** (a medicine with its dose, how of
 **Caregivers.** Under **Quién te cuida**, a person names who looks after them (a child's parent, an older adult's relative). Each caregiver:
 
 - sees the person's treatments, supplements and ailments, even if the person hides them from the household, except the ones marked **Solo para mí**;
-- sees the person's doses of the day on their own **Salud**, and can mark or undo them (the page says who marked each one) and note an extra dose;
-- gets a [notification](#notifications) when a dose isn't marked 30 minutes after its time.
+- sees the person's doses of the day and their last 7 days on their own **Salud**, and can mark, skip or undo them (the page says who marked each one) and note an extra dose;
+- sees how many units are left of each treatment, and can update the count;
+- gets a [notification](#notifications) when a dose isn't marked 30 minutes after its time, and when a treatment is running out.
 
-Caregivers can't add, change or delete the person's entries. Only the person can name a caregiver: an admin can't do it for them, since that would open their health information without their knowing. For someone who doesn't use the app, log in once with their account and choose the caregiver there. The person or the caregiver can end it at any time.
+Apart from marking or skipping doses and updating how many units are left, caregivers can't add, change or delete the person's entries. Only the person can name a caregiver: an admin can't do it for them, since that would open their health information without their knowing. For someone who doesn't use the app, log in once with their account and choose the caregiver there. The person or the caregiver can end it at any time.
 
 Only the owner can change their entries, in the app or through **their own agent** (below). The page follows changes made elsewhere, like the other pages. Entries the agent wrote carry an *Agente* label.
 
@@ -135,6 +138,7 @@ Hogar can alert phones even when the app is closed:
 | Housekeepers | Every morning at `PUSH_REMINDER_HOUR` (8 a.m.), except on days off | *Buenos días — Hoy tienes 6 tareas* |
 | Anyone | At each [dose time](#salud-health) of their treatments, if the dose isn't marked yet (checked every minute; skipped if more than 30 minutes late, e.g. the app or the phone was off) | *Hora de tu medicina: Losartán 50 mg — 1 tableta · toma de las 08:00*. For a supplement, *Hora de tu suplemento: …*. For a private one of either kind, no name: *Hora de tu medicina — Tienes una toma de las 08:00* |
 | [Caregivers](#salud-health) | A dose of someone in their care isn't marked 30 minutes after its time (once per dose; skipped if more than 2 hours late). Never about a private treatment | *Leo: toma sin marcar — Losartán 50 mg · toma de las 08:00. Revisa si ya la tomó y márcala en Salud.* Without the medicine's name if the person hides their health information |
+| Anyone, and their caregivers | One of their treatments is [running out](#salud-health): once, between `PUSH_REMINDER_HOUR` and 9 p.m., until it's refilled | *Se acaba tu medicina: Losartán 50 mg — Quedan 6 (6 días). Al comprar más, anótalo en Salud.* For a private one, no name, and caregivers aren't told. To a caregiver: *Leo: se acaba su medicina Losartán 50 mg* |
 
 Each person turns them on **on each phone**: avatar menu → **Activar notificaciones** (the phone asks for permission and a test notification arrives). Tap it again to turn them off on that phone; logging out turns them off too. Tapping a notification opens the page it's about.
 
@@ -592,10 +596,11 @@ Health tools (a person's own key only, on their own information):
 | `update_ailment(ailment_id, …)` / `end_ailment(ailment_id, ended_on)` / `delete_ailment(ailment_id)` | The same for ailments |
 | `set_health_hidden(hidden)` | Hide all of it from the household, or share it again |
 | `log_dose(treatment_id, time, day)` | The person took a dose: the one of `time` (`"08:00"`), or an extra one when empty; `day` for one forgotten earlier |
-| `undo_dose(dose_id)` | Unmark a dose marked by mistake |
+| `skip_dose(treatment_id, time, day)` | The person chose not to take the dose of `time` |
+| `undo_dose(dose_id)` | Unmark a dose marked (taken or skipped) by mistake |
 | `get_dose_history(treatment_id, days)` | For each day it was going: dose times taken and missed, extra doses; and the totals |
 
-`add_treatment` and `update_treatment` also take `kind` (`"medical"`, the default, or `"supplement"`), `dose_times` (`"08:00, 20:00"`) and `reminders`; `get_my_health` includes `today_doses`.
+`add_treatment` and `update_treatment` also take `kind` (`"medical"`, the default, or `"supplement"`), `dose_times` (`"08:00, 20:00"`), `reminders`, `stock` (units left; `-1` stops counting) and `units_per_dose`; `get_my_health` includes `today_doses`.
 
 ### Enabling it on a VPS
 

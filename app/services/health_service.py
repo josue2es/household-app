@@ -7,7 +7,7 @@ Who sees what:
   (only their owner sees them) and all the entries of a person who chose
   to hide their health information (users.health_private).
 - Only the owner (in the app, or their agent with their key) can add,
-  change or delete their entries.
+  change or delete their entries (a caregiver, only the count of what's left).
 
 Caregivers: a person can name others in the household who look after them
 (a child's parent, an older adult's relative). Only the person names them,
@@ -26,8 +26,15 @@ Salud page can say which ones the agent wrote.
 Doses: a treatment can have dose times ("08:00", "20:00"). Each day it's
 current, each time is a dose to take; taking one is a DoseLog. Extra doses
 (taken as needed, outside the times) are logged too, with no time. Only
-the owner and their caregivers see the doses. At each time, if the dose isn't taken yet,
-the owner gets a reminder (due_reminders; sent by push_service).
+the owner and their caregivers see the doses. At each time, if the dose isn't
+taken yet, the owner gets a reminder (due_reminders; sent by push_service). A dose
+can also be skipped on purpose: it isn't reminded, and the history tells it
+apart from a missed one.
+
+Stock: a treatment can say how many units are left and how many each dose
+uses. Doses taken lower the count; when it's about to run out, the page
+says so and a notification goes out once (low_stock_alerts), to the
+caregivers too. They can also update the count (set_stock).
 """
 import re
 from dataclasses import dataclass, field
@@ -61,6 +68,11 @@ REMINDER_WINDOW = timedelta(minutes=30)
 # caregivers are told, unless ALERT_WINDOW more has passed (the app was off).
 MISSED_AFTER = timedelta(minutes=30)
 ALERT_WINDOW = timedelta(hours=2)
+# When a treatment is running out: this many days left at its dose times, or,
+# without fixed times, this many doses left.
+LOW_STOCK_DAYS = 7
+LOW_STOCK_DOSES = 5
+MAX_UNITS = 100_000
 _TIME_RE = re.compile(r"^(\d{1,2})[:.h](\d{2})$")
 
 # A treatment's state on a given day
@@ -201,10 +213,11 @@ def health_fingerprint(db: Session) -> tuple:
     def summary(model):
         return db.query(func.count(model.id), func.max(model.id), func.max(model.updated_at)).one()
     hidden = tuple(uid for (uid,) in db.query(User.id).filter(User.health_private.is_(True)).order_by(User.id))
-    doses = db.query(func.count(DoseLog.id), func.max(DoseLog.id)).one()
+    doses = db.query(func.count(DoseLog.id), func.max(DoseLog.id), func.sum(DoseLog.skipped)).one()
     care = tuple(tuple(row) for row in db.query(Caregiver.person_id, Caregiver.caregiver_id)
                  .order_by(Caregiver.person_id, Caregiver.caregiver_id))
-    return tuple(summary(Treatment)), tuple(summary(Ailment)), hidden, tuple(doses), care
+    stock = db.query(func.count(Treatment.stock), func.sum(Treatment.stock)).one()
+    return tuple(summary(Treatment)), tuple(summary(Ailment)), hidden, tuple(doses), tuple(stock), care
 
 
 # ---------- State on a given day ----------
@@ -282,10 +295,23 @@ def parse_dose_times(value) -> list[str]:
     return sorted(times)
 
 
+def _units(value, label: str) -> float | None:
+    """A number of units ("30", 0.5, "0,5"), or empty (None)."""
+    if value is None or value == "":
+        return None
+    try:
+        number = float(str(value).strip().replace(",", "."))
+    except ValueError:
+        number = -1.0
+    if not 0 <= number <= MAX_UNITS:  # also refuses nan
+        raise ValueError(f"{label}: número no válido «{value}»")
+    return round(number, 3)
+
+
 def _clean_treatment(fields: dict) -> dict:
     fields = dict(fields)
     unknown = set(fields) - {"name", "dose", "schedule", "reason", "start_date", "end_date", "notes", "private",
-                             "dose_times", "reminders", "kind"}
+                             "dose_times", "reminders", "kind", "stock", "units_per_dose"}
     if unknown:
         raise ValueError(f"Campos desconocidos: {', '.join(sorted(unknown))}")
     if "kind" in fields and fields["kind"] not in KINDS:
@@ -304,6 +330,10 @@ def _clean_treatment(fields: dict) -> dict:
         fields["dose_times"] = parse_dose_times(fields["dose_times"])
     if "reminders" in fields:
         fields["reminders"] = bool(fields["reminders"])
+    if "stock" in fields:
+        fields["stock"] = _units(fields["stock"], "Cuántas quedan")
+    if "units_per_dose" in fields:
+        fields["units_per_dose"] = _units(fields["units_per_dose"], "Cuántas por toma") or 1
     return fields
 
 
@@ -354,7 +384,8 @@ def add_treatment(db: Session, owner_id: int, *, source: str = SOURCE_APP, **fie
     """
     A new treatment for this person. Fields: name (required), dose, schedule,
     reason, start_date, end_date, notes, private, dose_times, reminders, kind
-    (medical by default). Raises ValueError with a message for the user.
+    (medical by default), stock (units left; None: not counted),
+    units_per_dose (1 by default). Raises ValueError with a message for the user.
     """
     fields = _clean_treatment(fields)
     if "name" not in fields:
@@ -377,8 +408,15 @@ def update_treatment(db: Session, owner_id: int, treatment_id: int, *, source: s
     start = fields.get("start_date", treatment.start_date)
     end = fields.get("end_date", treatment.end_date)
     _check_dates(start, end, "El inicio", "El fin")
+    if fields.get("dose_times", treatment.dose_times) != treatment.dose_times:
+        treatment.dose_times_since = datetime.utcnow()
+    if "stock" in fields and fields["stock"] != treatment.stock:
+        # A new count already takes every earlier dose into account: undoing one must not change it
+        db.query(DoseLog).filter(DoseLog.treatment_id == treatment.id).update({"units_used": None})
     for name, value in fields.items():
         setattr(treatment, name, value)
+    if not is_low(treatment):
+        treatment.low_stock_alerted = False  # refilled: the next time it runs low, it's told again
     treatment.source = _source(source)
     treatment.updated_at = datetime.utcnow()
     return treatment
@@ -460,6 +498,8 @@ def treatment_dict(t: Treatment, today: date | None = None) -> dict:
         "end_date": t.end_date.isoformat() if t.end_date else None,
         "state": treatment_state(t, today), "notes": t.notes, "private": t.private,
         "dose_times": list(t.dose_times or []), "reminders": t.reminders,
+        "stock": t.stock, "units_per_dose": t.units_per_dose, "days_left": days_left(t),
+        "running_out": is_low(t, today),
         "written_by": t.source,
     }
 
@@ -479,20 +519,21 @@ def ailment_dict(a: Ailment, today: date | None = None) -> dict:
 
 @dataclass
 class DoseSlot:
-    """One dose of the day: a dose time of a treatment (taken or not), or an extra dose taken."""
+    """One dose of the day: a dose time of a treatment (taken, skipped or neither), or an extra dose taken."""
     treatment_id: int
     name: str
     dose: str
     time: str | None            # "08:00"; None for an extra dose
     private: bool
     kind: str                   # the treatment's
-    log_id: int | None = None   # the DoseLog, when taken
+    log_id: int | None = None   # the DoseLog, when taken or skipped
     taken_at: datetime | None = None  # UTC-naive, as stored
     marked_by: str | None = None      # the caregiver who marked it; None: the person themselves
+    skipped: bool = False
 
     @property
     def taken(self) -> bool:
-        return self.log_id is not None
+        return self.log_id is not None and not self.skipped
 
 
 def is_current_on(treatment: Treatment, day: date) -> bool:
@@ -502,7 +543,7 @@ def is_current_on(treatment: Treatment, day: date) -> bool:
 def doses_for_day(db: Session, owner_id: int, day: date | None = None) -> list[DoseSlot]:
     """
     This person's doses of the day, by time: every dose time of their treatments
-    current that day, taken or not, then the extra doses they took.
+    current that day, taken, skipped or neither, then the extra doses they took.
     """
     day = day or local_today()
     treatments = {t.id: t for t in db.query(Treatment).filter(Treatment.user_id == owner_id)}
@@ -529,7 +570,8 @@ def doses_for_day(db: Session, owner_id: int, day: date | None = None) -> list[D
             log = taken.get((t.id, time))
             slots.append(DoseSlot(t.id, t.name, t.dose, time, t.private, t.kind,
                                   log.id if log else None, log.taken_at if log else None,
-                                  names.get(log.marked_by_user_id) if log else None))
+                                  names.get(log.marked_by_user_id) if log else None,
+                                  bool(log and log.skipped)))
     slots.sort(key=lambda s: (s.time, s.name.lower()))
     return slots + extras
 
@@ -541,33 +583,65 @@ def care_doses_for_day(db: Session, caregiver_id: int, person_id: int, day: date
     return [d for d in doses_for_day(db, person_id, day) if not d.private]
 
 
-def take_dose(db: Session, owner_id: int, treatment_id: int, time: str | None = None, *,
-              day: date | str | None = None, source: str = SOURCE_APP, by: int | None = None) -> DoseLog:
-    """
-    Mark a dose as taken now: the one of `time` (one of its dose times), or
-    an extra dose when `time` is None or empty. `by`: who marks it, when it's
-    the owner's caregiver. Raises ValueError.
-    """
-    treatment = _owned(db, Treatment, treatment_id, owner_id)
-    _check_may_mark(db, by, treatment)
+def _markable_dose(db: Session, treatment: Treatment, time: str | None,
+                   day: date | str | None) -> tuple[date, str | None, DoseLog | None]:
+    """The day and dose time (None: an extra dose) to mark, checked, and its mark if it has one."""
     day = _date(day, "Día") or local_today()
     if day > local_today():
         raise ValueError("No se puede marcar una toma de un día que no ha llegado")
     if not is_current_on(treatment, day):
         raise ValueError(f"«{treatment.name}» no está en curso ese día")
-    slot = None
-    if time:
-        times = parse_dose_times(time)
-        if len(times) != 1:
-            raise ValueError("Marca una toma a la vez (una sola hora)")
-        slot = times[0]
-        if slot not in (treatment.dose_times or []):
-            raise ValueError(f"«{treatment.name}» no tiene una toma a las {slot}")
-        already = db.query(DoseLog.id).filter(DoseLog.treatment_id == treatment.id, DoseLog.day == day,
-                                              DoseLog.slot == slot).first()
-        if already:
+    if not time:
+        return day, None, None
+    times = parse_dose_times(time)
+    if len(times) != 1:
+        raise ValueError("Marca una toma a la vez (una sola hora)")
+    slot = times[0]
+    if slot not in (treatment.dose_times or []):
+        raise ValueError(f"«{treatment.name}» no tiene una toma a las {slot}")
+    mark = db.query(DoseLog).filter(DoseLog.treatment_id == treatment.id, DoseLog.day == day,
+                                    DoseLog.slot == slot).first()
+    return day, slot, mark
+
+
+def take_dose(db: Session, owner_id: int, treatment_id: int, time: str | None = None, *,
+              day: date | str | None = None, source: str = SOURCE_APP, by: int | None = None) -> DoseLog:
+    """
+    Mark a dose as taken now: the one of `time` (one of its dose times), or
+    an extra dose when `time` is None or empty. One that was skipped can
+    still be taken. Lowers the stock, if it's counted. `by`: who marks it,
+    when it's the owner's caregiver. Raises ValueError.
+    """
+    treatment = _owned(db, Treatment, treatment_id, owner_id)
+    _check_may_mark(db, by, treatment)
+    day, slot, mark = _markable_dose(db, treatment, time, day)
+    if mark is not None:
+        if not mark.skipped:
             raise ValueError(f"La toma de las {slot} ya está marcada")
+        db.delete(mark)
+        db.flush()
     log = DoseLog(treatment_id=treatment.id, user_id=owner_id, day=day, slot=slot,
+                  taken_at=datetime.utcnow(), source=_source(source),
+                  marked_by_user_id=by if by != owner_id else None)
+    if treatment.stock is not None:
+        log.units_used = min(treatment.units_per_dose, treatment.stock)
+        treatment.stock = round(treatment.stock - log.units_used, 3)
+    db.add(log)
+    db.flush()
+    return log
+
+
+def skip_dose(db: Session, owner_id: int, treatment_id: int, time: str, *,
+              day: date | str | None = None, source: str = SOURCE_APP, by: int | None = None) -> DoseLog:
+    """Mark the dose of `time` as skipped on purpose: it won't be reminded. `by`: as in take_dose. Raises ValueError."""
+    treatment = _owned(db, Treatment, treatment_id, owner_id)
+    _check_may_mark(db, by, treatment)
+    day, slot, mark = _markable_dose(db, treatment, time, day)
+    if slot is None:
+        raise ValueError("Di qué toma se omite (su hora)")
+    if mark is not None:
+        raise ValueError(f"La toma de las {slot} ya está marcada")
+    log = DoseLog(treatment_id=treatment.id, user_id=owner_id, day=day, slot=slot, skipped=True,
                   taken_at=datetime.utcnow(), source=_source(source),
                   marked_by_user_id=by if by != owner_id else None)
     db.add(log)
@@ -576,11 +650,16 @@ def take_dose(db: Session, owner_id: int, treatment_id: int, time: str | None = 
 
 
 def untake_dose(db: Session, owner_id: int, log_id: int, *, by: int | None = None) -> None:
-    """Undo a dose marked by mistake. `by`: who undoes it, when it's the owner's caregiver."""
+    """Undo a dose marked (taken or skipped) by mistake; what it used goes back to the stock. `by`: as in take_dose."""
     log = db.get(DoseLog, log_id)
     if log is None or log.user_id != owner_id:
         raise ValueError("No se encontró esa toma")
-    _check_may_mark(db, by, db.get(Treatment, log.treatment_id))
+    treatment = db.get(Treatment, log.treatment_id)
+    _check_may_mark(db, by, treatment)
+    if log.units_used and treatment.stock is not None:
+        treatment.stock = round(treatment.stock + log.units_used, 3)
+        if not is_low(treatment):
+            treatment.low_stock_alerted = False
     db.delete(log)
     db.flush()  # the session doesn't autoflush: later queries in it must not see it
 
@@ -588,40 +667,142 @@ def untake_dose(db: Session, owner_id: int, log_id: int, *, by: int | None = Non
 def dose_history(db: Session, owner_id: int, treatment_id: int, days: int = 7) -> dict:
     """
     How the doses of one treatment went over the last `days` days (today
-    included): for each day it was current, the dose times taken and missed,
-    and the extra doses. Today's not-yet-due times aren't counted as missed.
+    included): for each day it was current, the dose times taken, skipped
+    and missed, and the extra doses. Today's not-yet-due times aren't
+    counted as missed, nor are the ones from before the current dose times
+    were set: nobody could have marked those.
     """
     treatment = _owned(db, Treatment, treatment_id, owner_id)
+    return _history(db, treatment, days)
+
+
+def adherence(db: Session, treatments: list[Treatment], days: int = 7) -> dict[int, dict]:
+    """
+    dose_history of each of these treatments that has something to tell: at
+    least one dose due in those days. By treatment id. The caller must have
+    checked who may see them.
+    """
+    histories = {t.id: _history(db, t, days) for t in treatments if t.dose_times}
+    return {tid: h for tid, h in histories.items() if h["due"]}
+
+
+def _history(db: Session, treatment: Treatment, days: int) -> dict:
     days = max(1, min(int(days), 90))
     today = local_today()
     first = today - timedelta(days=days - 1)
     logs = db.query(DoseLog).filter(DoseLog.treatment_id == treatment.id, DoseLog.day >= first,
                                     DoseLog.day <= today).all()
     now_time = datetime.now(LOCAL_TZ).strftime("%H:%M")
-    result, expected_total, taken_total = [], 0, 0
+    since = treatment.dose_times_since.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ)
+    since = (since.date(), since.strftime("%H:%M"))
+    result, expected_total, taken_total, skipped_total = [], 0, 0, 0
     for offset in range(days):
         day = first + timedelta(days=offset)
         if not is_current_on(treatment, day):
             continue
         day_logs = [log for log in logs if log.day == day]
-        taken = sorted(log.slot for log in day_logs if log.slot in (treatment.dose_times or []))
-        due = [t for t in treatment.dose_times or [] if day < today or t <= now_time]
-        missed = [t for t in due if t not in taken]
+        marks = {log.slot: log for log in day_logs if log.slot in (treatment.dose_times or [])}
+        taken = sorted(slot for slot, log in marks.items() if not log.skipped)
+        skipped = sorted(slot for slot, log in marks.items() if log.skipped)
+        # Due: its time came while these were the dose times. A marked one
+        # always counts, also when it was marked ahead of its time.
+        due = [t for t in treatment.dose_times or []
+               if t in marks or ((day, t) >= since and (day < today or t <= now_time))]
+        missed = [t for t in due if t not in marks]
         expected_total += len(due)
-        taken_total += len([t for t in taken if t in due])
-        result.append({"day": day.isoformat(), "taken": taken, "missed": missed,
+        taken_total += len(taken)
+        skipped_total += len(skipped)
+        result.append({"day": day.isoformat(), "taken": taken, "skipped": skipped, "missed": missed,
                        "extra_doses": len([log for log in day_logs if log.slot not in (treatment.dose_times or [])])})
     return {"treatment": treatment.name, "dose_times": list(treatment.dose_times or []),
-            "taken": taken_total, "due": expected_total, "days": result}
+            "taken": taken_total, "skipped": skipped_total, "due": expected_total, "days": result}
 
 
 def dose_dict(slot: DoseSlot) -> dict:
     return {
         "treatment_id": slot.treatment_id, "kind": slot.kind, "name": slot.name, "dose": slot.dose, "time": slot.time,
-        "taken": slot.taken, "dose_id": slot.log_id,
+        "taken": slot.taken, "skipped": slot.skipped, "dose_id": slot.log_id,
         "taken_at": (slot.taken_at.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ).strftime("%H:%M")
-                     if slot.taken_at else None),
+                     if slot.taken else None),
     }
+
+
+# ---------- Stock ----------
+
+def days_left(treatment: Treatment) -> int | None:
+    """How many whole days the stock lasts at its dose times; None if it's not counted or has no times."""
+    if treatment.stock is None or not treatment.dose_times:
+        return None
+    return int(treatment.stock / (treatment.units_per_dose * len(treatment.dose_times)))
+
+
+def stock_label(stock: float, days: int | None) -> str:
+    """'Quedan 6 (3 días)' — for the page and the notification."""
+    text = f"{'Queda' if stock == 1 else 'Quedan'} {stock:g}".replace(".", ",") if stock else "No queda nada"
+    if stock and days is not None:
+        text += " (menos de un día)" if days == 0 else f" ({days} día{'s' if days != 1 else ''})"
+    return text
+
+
+def set_stock(db: Session, owner_id: int, treatment_id: int, stock, units_per_dose=1, *,
+              by: int | None = None) -> Treatment:
+    """Say how many units are left (None: stop counting) and how many a dose uses. `by`: as in take_dose."""
+    treatment = _owned(db, Treatment, treatment_id, owner_id)
+    _check_may_mark(db, by, treatment)
+    return update_treatment(db, owner_id, treatment_id, source=treatment.source, stock=stock,
+                            units_per_dose=units_per_dose)
+
+
+def is_low(treatment: Treatment, today: date | None = None) -> bool:
+    """
+    Whether it's running out (see LOW_STOCK_DAYS). Not when what's left is
+    enough until the treatment's planned end.
+    """
+    today = today or local_today()
+    if treatment.stock is None or treatment_state(treatment, today) == FINISHED:
+        return False
+    left = days_left(treatment)
+    if left is None:
+        return treatment.stock < LOW_STOCK_DOSES * treatment.units_per_dose
+    if treatment.end_date and treatment.start_date and treatment.start_date > today:
+        needed = (treatment.end_date - treatment.start_date).days + 1
+    elif treatment.end_date:
+        needed = (treatment.end_date - today).days + 1
+    else:
+        needed = None
+    return left < LOW_STOCK_DAYS and (needed is None or left < needed)
+
+
+@dataclass
+class LowStock:
+    user_id: int
+    treatment_id: int
+    name: str
+    private: bool
+    kind: str
+    stock: float
+    days_left: int | None
+    person: str
+    caregiver_ids: list[int]  # none for a private treatment
+    hidden: bool              # they hide their health information: don't name it to others on a lock screen
+
+
+def low_stock_alerts(db: Session) -> list[LowStock]:
+    """
+    The treatments of active people that are running out and weren't told
+    yet. They're recorded as told, so each is told once until it's refilled.
+    """
+    treatments = (db.query(Treatment).join(User, User.id == Treatment.user_id)
+                  .filter(Treatment.stock.isnot(None), Treatment.low_stock_alerted.is_(False),
+                          User.is_active.is_(True)).all())
+    alerts = []
+    for t in treatments:
+        if is_low(t):
+            t.low_stock_alerted = True
+            alerts.append(LowStock(t.user_id, t.id, t.name, t.private, t.kind, t.stock, days_left(t), t.user.name,
+                                   [] if t.private else [u.id for u in caregivers_of(db, t.user_id)],
+                                   bool(t.user.health_private)))
+    return alerts
 
 
 # ---------- Reminders ----------
