@@ -21,7 +21,7 @@ from app.database import get_db
 from app.models import (
     ActiveShoppingItem, AgentKey, Ailment, BCRYPT_MAX_PASSWORD_BYTES, Caregiver, DoseLog, DoseReminder, GroceryItem,
     MissedDoseAlert,
-    PushSubscription, ROLE_LABELS, ROLES, Task, Treatment, User, VitalSign,
+    PushSubscription, ROLE_LABELS, ROLES, Task, Treatment, User, VitalSign, WorkShift,
 )
 from app.services.agent_key_service import create_key, list_keys, revoke_key
 from app.services.check_service import delete_unrated_checks_of_task
@@ -745,8 +745,8 @@ def delete_user() -> None:
     if user is None:
         return
 
-    print(f"\n⚠ This will delete '{user['name']}' permanently, with their health information")
-    print("  and agent keys. Their task completion history and grocery additions will become")
+    print(f"\n⚠ This will delete '{user['name']}' permanently, with their health information,")
+    print("  working hours and agent keys. Their task completion history and grocery additions will become")
     print("  orphan records. (To keep everything, deactivate them from the app instead.)")
     if prompt(f"Type the username '{user['name']}' to confirm") != user["name"]:
         print("Cancelled.")
@@ -764,7 +764,9 @@ def delete_user() -> None:
             # Doses and vital signs they noted for someone in their care stay, without their name
             db.query(DoseLog).filter(DoseLog.marked_by_user_id == u.id).update({"marked_by_user_id": None})
             db.query(VitalSign).filter(VitalSign.noted_by_user_id == u.id).update({"noted_by_user_id": None})
-            for model in (DoseLog, Treatment, Ailment, VitalSign, AgentKey, PushSubscription):
+            # Shifts they corrected stay marked as corrected, without their name
+            db.query(WorkShift).filter(WorkShift.corrected_by_user_id == u.id).update({"corrected_by_user_id": None})
+            for model in (DoseLog, Treatment, Ailment, VitalSign, WorkShift, AgentKey, PushSubscription):
                 db.query(model).filter(model.user_id == u.id).delete()
             remember_deleted_id(db, u.id)
             db.delete(u)

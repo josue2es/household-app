@@ -7,6 +7,8 @@ from app.live import LiveView
 from app.services.push_service import notify_new_photo
 from app.services.day_off_service import days_off_between, is_day_off
 from app.models import ROLE_ADMIN, ROLE_FAMILY, ROLE_MANAGER, ROLE_HOUSEKEEPER, Task
+from app.pages.shifts_page import clock_card, status_card
+from app.services.shift_service import shifts_fingerprint
 from app.ui_helpers import (
     mobile_layout, camera_button, photo_view, photo_url, stars, local_time, show_error,
     format_day, section_title, pill, check_circle_button, undo_snackbar, tour_target, confirm_dialog,
@@ -80,7 +82,7 @@ def _fingerprint() -> tuple:
     """What this page shows, in short: it changes whenever the page should (app/live.py)."""
     today = local_today()
     with get_db() as db:
-        return today, tasks_fingerprint(db), checks_fingerprint(db, today), is_day_off(db, today)
+        return today, tasks_fingerprint(db), checks_fingerprint(db, today), is_day_off(db, today), shifts_fingerprint(db)
 
 
 def _build_page(user: dict, view: dict, refresh):
@@ -169,6 +171,12 @@ def _build_page(user: dict, view: dict, refresh):
                     else:
                         ui.label("Día libre de la ama de llaves").classes("font-semibold")
                         ui.label("Hoy no se sortean revisiones.").classes("text-sm text-muted")
+
+    # --- Entry and exit: the housekeeper's button; for admins and managers, who is working ---
+    if is_housekeeper:
+        clock_card(user, refresh, link=True)
+    elif not is_family:
+        status_card()
 
     # --- Today's progress ---
     photos_taken = sum(1 for c in photo_checks if c["photo_url"])
