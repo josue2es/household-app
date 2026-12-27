@@ -7,7 +7,7 @@ SQLAlchemy generates the SQL for us automatically.
 import secrets
 from datetime import datetime
 from sqlalchemy import (
-    Column, Integer, String, Date, DateTime, Boolean, ForeignKey, Index, JSON, Text,
+    Column, Integer, String, Date, DateTime, Boolean, Float, ForeignKey, Index, JSON, Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
@@ -420,6 +420,15 @@ class Treatment(Base):
     dose_times = Column(JSON, nullable=False, default=list)
     # Send a notification at each dose time, if it hasn't been taken yet.
     reminders = Column(Boolean, nullable=False, default=True)
+    # Since when dose_times are the current ones (UTC): the history counts
+    # missed doses only from here on.
+    dose_times_since = Column(DateTime, nullable=False, default=datetime.utcnow)
+    # How many units (tablets, ml...) are left, None if nobody counts them,
+    # and how many each dose uses. Taking a dose lowers the count.
+    stock = Column(Float, nullable=True)
+    units_per_dose = Column(Float, nullable=False, default=1)
+    # The low-stock notification was already sent (off again after a refill).
+    low_stock_alerted = Column(Boolean, nullable=False, default=False)
 
     user = relationship("User")
 
@@ -429,7 +438,7 @@ class Treatment(Base):
 
 class DoseLog(Base):
     """
-    One dose taken. `slot` is the dose time it was for ("08:00"); None for
+    One dose taken, or skipped on purpose (`skipped`). `slot` is the dose time it was for ("08:00"); None for
     an extra dose, outside the dose times (a medicine taken as needed).
     """
     __tablename__ = "dose_logs"
@@ -445,10 +454,12 @@ class DoseLog(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     day = Column(Date, nullable=False, index=True)    # local calendar day (LOCAL_TZ)
     slot = Column(String(5), nullable=True)
-    taken_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    taken_at = Column(DateTime, nullable=False, default=datetime.utcnow)  # if skipped, when it was marked
     source = Column(String(10), nullable=False, default=SOURCE_APP)
     # The caregiver who marked it; None: the person themselves (or their agent).
     marked_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    skipped = Column(Boolean, nullable=False, default=False)
+    units_used = Column(Float, nullable=True)  # what it took from the treatment's stock, to give back on undo
 
     def __repr__(self):
         return f"<DoseLog treatment={self.treatment_id} {self.day} {self.slot or 'extra'}>"

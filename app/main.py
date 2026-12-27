@@ -242,6 +242,17 @@ def missed_dose_alerts() -> None:
 
 nicegui_app.timer(60, lambda: run.io_bound(missed_dose_alerts))
 
+
+def low_stock_reminders() -> None:
+    """Tell each person which medicines are running out (see push_service.low_stock_reminders)."""
+    try:
+        push_service.low_stock_reminders(datetime.now(LOCAL_TZ))
+    except Exception:
+        logging.getLogger("household.push").exception("Low stock reminders failed")
+
+
+nicegui_app.timer(300, lambda: run.io_bound(low_stock_reminders))
+
 # `storage_secret` is required for app.storage.user. In production set via env var.
 STORAGE_SECRET = os.environ.get("STORAGE_SECRET", "dev-secret-change-me")
 

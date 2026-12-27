@@ -9,7 +9,7 @@ import pytest
 
 from app import mcp_server as ms
 from app.database import get_db
-from app.models import ROLE_HOUSEKEEPER, ROLE_MANAGER, DoseLog, DoseReminder, User
+from app.models import ROLE_HOUSEKEEPER, ROLE_MANAGER, DoseLog, DoseReminder, Treatment, User
 from app.services import health_service as hs
 from app.services import push_service
 from app.services.agent_key_service import create_key
@@ -27,6 +27,12 @@ def today_at(hour, minute=0):
     """A local, timezone-aware moment today (as main.py passes to the reminders)."""
     t = local_today()
     return datetime(t.year, t.month, t.day, hour, minute, tzinfo=LOCAL_TZ)
+
+
+def times_set(treatment_id, days_ago):
+    """As if the dose times had been set that many days ago."""
+    with get_db() as db:
+        db.get(Treatment, treatment_id).dose_times_since = datetime.utcnow() - timedelta(days=days_ago)
 
 
 # ---------- Dose times ----------
@@ -125,6 +131,7 @@ def test_the_history_counts_taken_and_missed_doses(users, monkeypatch):
     rosa = users[ROLE_HOUSEKEEPER]
     today = local_today()
     amox = treatment(rosa, start_date=today - timedelta(days=2))
+    times_set(amox, days_ago=5)
     with get_db() as db:
         hs.take_dose(db, rosa, amox, "08:00", day=today - timedelta(days=2))
         hs.take_dose(db, rosa, amox, "20:00", day=today - timedelta(days=2))
@@ -135,7 +142,7 @@ def test_the_history_counts_taken_and_missed_doses(users, monkeypatch):
     # Only the days it was going: 2 days ago, yesterday, today
     assert [d["day"] for d in history["days"]] == [(today - timedelta(days=n)).isoformat() for n in (2, 1, 0)]
     two_ago, yesterday, _today = history["days"]
-    assert two_ago == {"day": two_ago["day"], "taken": ["08:00", "20:00"], "missed": [], "extra_doses": 0}
+    assert two_ago == {"day": two_ago["day"], "taken": ["08:00", "20:00"], "skipped": [], "missed": [], "extra_doses": 0}
     assert yesterday["missed"] == ["20:00"] and yesterday["extra_doses"] == 1
     assert history["taken"] == 3 and history["due"] >= 4
 
@@ -269,3 +276,163 @@ def test_an_agent_can_note_and_move_a_supplement(users):
     assert "Not saved" in ms.update_treatment(health["treatments"][0]["id"], kind="otro", ctx=ctx)
     assert "updated" in ms.update_treatment(health["treatments"][0]["id"], kind="medical", ctx=ctx)
     assert ms.get_my_health(ctx)["treatments"][0]["kind"] == "medical"
+
+
+# ---------- Skipping a dose ----------
+
+def test_a_skipped_dose_is_neither_taken_nor_reminded(users):
+    rosa = users[ROLE_HOUSEKEEPER]
+    amox = treatment(rosa)
+    with get_db() as db:
+        log = hs.skip_dose(db, rosa, amox, "8:00")
+        first = hs.doses_for_day(db, rosa)[0]
+        assert (first.skipped, first.taken, first.log_id) == (True, False, log.id)
+        with pytest.raises(ValueError, match="ya está marcada"):
+            hs.skip_dose(db, rosa, amox, "08:00")
+        with pytest.raises(ValueError, match="qué toma"):
+            hs.skip_dose(db, rosa, amox, "")
+    assert due(today_at(8, 0)) == []
+
+    with get_db() as db:
+        hs.take_dose(db, rosa, amox, "08:00")  # taken after all
+        first = hs.doses_for_day(db, rosa)[0]
+        assert (first.skipped, first.taken) == (False, True)
+        with pytest.raises(ValueError, match="ya está marcada"):
+            hs.skip_dose(db, rosa, amox, "08:00")
+        hs.untake_dose(db, rosa, first.log_id)
+        assert hs.doses_for_day(db, rosa)[0].log_id is None
+
+
+def test_only_the_owner_skips_their_doses(users):
+    amox = treatment(users[ROLE_HOUSEKEEPER])
+    with get_db() as db, pytest.raises(ValueError, match="No se encontró"):
+        hs.skip_dose(db, users[ROLE_MANAGER], amox, "08:00")
+
+
+# ---------- The week's summary ----------
+
+def test_the_history_tells_skipped_from_missed(users):
+    rosa = users[ROLE_HOUSEKEEPER]
+    yesterday = local_today() - timedelta(days=1)
+    amox = treatment(rosa, start_date=yesterday, times="00:00, 00:01, 00:02")
+    times_set(amox, days_ago=3)
+    with get_db() as db:
+        hs.take_dose(db, rosa, amox, "00:00", day=yesterday)
+        hs.skip_dose(db, rosa, amox, "00:01", day=yesterday)
+        history = hs.dose_history(db, rosa, amox)
+    assert history["days"][0] == {"day": yesterday.isoformat(), "taken": ["00:00"], "skipped": ["00:01"],
+                                  "missed": ["00:02"], "extra_doses": 0}
+    assert (history["taken"], history["skipped"]) == (1, 1)
+
+
+def test_nothing_is_missed_before_the_dose_times_were_set(users):
+    """A medicine taken for months, noted today, must not start with a week of missed doses."""
+    rosa = users[ROLE_HOUSEKEEPER]
+    amox = treatment(rosa, times="00:00", start_date=local_today() - timedelta(days=90))
+    with get_db() as db:
+        assert hs.dose_history(db, rosa, amox)["due"] == 0
+        assert hs.adherence(db, [db.get(Treatment, amox)]) == {}
+    times_set(amox, days_ago=30)
+    with get_db() as db:
+        assert hs.dose_history(db, rosa, amox)["due"] == 7
+        hs.update_treatment(db, rosa, amox, name="Otro nombre", dose_times="0:00")  # the same times
+        assert hs.adherence(db, [db.get(Treatment, amox)])[amox]["due"] == 7
+        hs.update_treatment(db, rosa, amox, dose_times="0:01")
+        assert hs.dose_history(db, rosa, amox)["due"] == 0
+
+
+# ---------- Stock ----------
+
+def stock_of(treatment_id):
+    with get_db() as db:
+        return db.get(Treatment, treatment_id).stock
+
+
+def test_doses_lower_the_stock_and_undoing_gives_it_back(users):
+    rosa = users[ROLE_HOUSEKEEPER]
+    amox = treatment(rosa, stock="3,5", units_per_dose=2)
+    with get_db() as db:
+        hs.skip_dose(db, rosa, amox, "08:00")
+    assert stock_of(amox) == 3.5  # a skipped one uses nothing
+    with get_db() as db:
+        hs.take_dose(db, rosa, amox, "08:00")
+        last = hs.take_dose(db, rosa, amox, "20:00").id
+    assert stock_of(amox) == 0    # never below zero
+    with get_db() as db:
+        hs.untake_dose(db, rosa, last)
+    assert stock_of(amox) == 1.5  # only what it had used
+
+
+def test_undoing_a_dose_from_before_a_new_count_leaves_the_count(users):
+    rosa = users[ROLE_HOUSEKEEPER]
+    amox = treatment(rosa, stock=10)
+    with get_db() as db:
+        log = hs.take_dose(db, rosa, amox, "08:00").id
+        hs.update_treatment(db, rosa, amox, stock=30)
+    with get_db() as db:
+        hs.untake_dose(db, rosa, log)
+    assert stock_of(amox) == 30
+
+
+@pytest.mark.parametrize("value", ["muchas", -1, "nan", "inf"])
+def test_a_wrong_stock_is_refused(users, value):
+    with pytest.raises(ValueError, match="Cuántas quedan"):
+        treatment(users[ROLE_HOUSEKEEPER], stock=value)
+
+
+@pytest.mark.parametrize("fields, low", [
+    ({"stock": None}, False),
+    ({"stock": 14}, False),                                          # 7 days, two a day
+    ({"stock": 13}, True),
+    ({"stock": 14, "units_per_dose": 2}, True),
+    ({"stock": 4, "times": ""}, True),                               # as needed: by doses left
+    ({"stock": 5, "times": ""}, False),
+    ({"stock": 6, "end_date": local_today() + timedelta(days=2)}, False),  # enough until it ends
+    ({"stock": 5, "end_date": local_today() + timedelta(days=2)}, True),
+    ({"stock": 0, "end_date": local_today() - timedelta(days=1)}, False),  # finished
+])
+def test_when_a_treatment_is_running_out(users, fields, low):
+    t = treatment(users[ROLE_HOUSEKEEPER], **fields)
+    with get_db() as db:
+        assert hs.is_low(db.get(Treatment, t)) is low
+
+
+def test_running_out_is_told_once_until_its_refilled(users, monkeypatch):
+    rosa = users[ROLE_HOUSEKEEPER]
+    amox = treatment(rosa, stock=4)
+    treatment(rosa, name="Sertralina 50 mg", stock=1, private=True)
+    treatment(rosa, name="Sin contar")
+    sent = []
+    monkeypatch.setattr(push_service, "send", lambda ids, title, body, *a, **k: sent.append((ids, title, body)))
+
+    assert push_service.low_stock_reminders(today_at(3)) == 0  # not at night
+    assert push_service.low_stock_reminders(today_at(10)) == 2
+    assert sent[0] == ([rosa], "Se acaba tu medicina: Amoxicilina 500 mg",
+                       "Quedan 4 (2 días). Al comprar más, anótalo en Salud.")
+    assert "Sertralina" not in "".join(sent[1][1:])
+    assert push_service.low_stock_reminders(today_at(11)) == 0
+
+    with get_db() as db:
+        hs.update_treatment(db, rosa, amox, stock=60)
+    assert push_service.low_stock_reminders(today_at(12)) == 0
+    with get_db() as db:
+        hs.update_treatment(db, rosa, amox, stock=2)
+    assert push_service.low_stock_reminders(today_at(13)) == 1
+
+
+def test_an_agent_skips_a_dose_and_counts_the_stock(users):
+    with get_db() as db:
+        key = create_key(db, users[ROLE_HOUSEKEEPER], "Agente")[1]
+    ctx = SimpleNamespace(headers={"authorization": f"Bearer {key}"})
+    ms.add_treatment("Losartán 50 mg", dose_times="08:00", stock=5, ctx=ctx)
+    [t] = ms.get_my_health(ctx)["treatments"]
+    assert (t["stock"], t["days_left"], t["running_out"]) == (5, 5, True)
+
+    assert "08:00 dose as skipped" in ms.skip_dose(t["id"], "8:00", ctx=ctx)
+    [dose] = ms.get_my_health(ctx)["today_doses"]
+    assert (dose["taken"], dose["skipped"], dose["taken_at"]) == (False, True, None)
+    ms.log_dose(t["id"], "8:00", ctx=ctx)
+    assert ms.get_my_health(ctx)["treatments"][0]["stock"] == 4
+    ms.update_treatment(t["id"], stock=-1, ctx=ctx)
+    assert ms.get_my_health(ctx)["treatments"][0]["stock"] is None
+    assert ms.skip_dose(t["id"], "8:00", ctx=None) == ms.NEEDS_PERSONAL_KEY

@@ -8,7 +8,7 @@ the rest of the household that you may see (see health_service for who sees
 what). Each person's AI agent can keep their entries up to date through the
 MCP server, with a key made at the bottom of this page.
 """
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from nicegui import ui
 
@@ -18,7 +18,7 @@ from app.models import KIND_MEDICAL, KIND_SUPPLEMENT, SOURCE_AGENT
 from app.services import health_service as hs
 from app.services.agent_key_service import create_key, list_keys, revoke_key
 from app.services.check_service import local_today
-from app.services.task_service import LOCAL_TZ
+from app.services.task_service import LOCAL_TZ, WEEKDAY_NAMES
 from app.ui_helpers import (
     check_circle_button, confirm_dialog, empty_state, format_day, local_time, mobile_layout, pill,
     require_role, section_title, show_error, show_success, tour_target,
@@ -26,6 +26,9 @@ from app.ui_helpers import (
 
 # How many finished entries each history shows
 HISTORY_LIMIT = 20
+
+# How many days the summary of the doses covers, today included
+WEEK_DAYS = 7
 
 # What each kind of treatment is called on the page
 KIND_TEXTS = {
@@ -76,6 +79,8 @@ def _treatment_row(t, today: date) -> dict:
         "start_date": t.start_date, "end_date": t.end_date, "notes": t.notes, "private": t.private,
         "by_agent": t.source == SOURCE_AGENT, "state": hs.treatment_state(t, today),
         "dose_times": list(t.dose_times or []), "reminders": t.reminders,
+        "stock": t.stock, "units_per_dose": t.units_per_dose,
+        "days_left": hs.days_left(t), "low": hs.is_low(t, today),
     }
 
 
@@ -91,10 +96,12 @@ def _person_option(u) -> dict:
     return {"id": u.id, "name": u.name, "color": u.avatar_color}
 
 
-def _load(user_id: int) -> tuple[list[dict], list[dict], list[hs.DoseSlot], dict]:
-    """The people, the agent keys, your doses, and your caregivers (and who else could be one)."""
+def _load(user_id: int) -> tuple[list[dict], list[dict], list[hs.DoseSlot], dict, dict[int, dict]]:
+    """The people, the agent keys, your doses, your caregivers (and who else could be one),
+    and the last days' doses of the treatments whose doses you see, by id."""
     today = local_today()
     with get_db() as db:
+        household = hs.household_health(db, user_id)
         people = [
             {
                 "id": p.user_id, "name": p.name, "color": p.avatar_color, "is_me": p.is_me,
@@ -103,20 +110,23 @@ def _load(user_id: int) -> tuple[list[dict], list[dict], list[hs.DoseSlot], dict
                 "treatments": [_treatment_row(t, today) for t in p.treatments],
                 "ailments": [_ailment_row(a, today) for a in p.ailments],
             }
-            for p in hs.household_health(db, user_id)
+            for p in household
         ]
         keys = [{"id": k.id, "label": k.label, "hint": k.hint, "last_used_at": k.last_used_at}
                 for k in list_keys(db, user_id)]
         doses = hs.doses_for_day(db, user_id, today)  # plain dataclasses: safe after the session
         care = {"mine": [_person_option(u) for u in hs.caregivers_of(db, user_id)],
                 "possible": [_person_option(u) for u in hs.possible_caregivers(db, user_id)]}
-    return people, keys, doses, care
+        followed = [t for p in household for t in p.treatments
+                    if (p.is_me or (p.in_my_care and not t.private)) and hs.is_current_on(t, today)]
+        week = hs.adherence(db, followed, WEEK_DAYS)
+    return people, keys, doses, care, week
 
 
 # ---------- The page ----------
 
 def _build_page(user: dict, refresh):
-    people, keys, doses, care = _load(user["id"])
+    people, keys, doses, care, week = _load(user["id"])
     me = next(p for p in people if p["is_me"])
     others = [p for p in people if not p["is_me"]]
 
@@ -129,11 +139,13 @@ def _build_page(user: dict, refresh):
             of_kind = [d for d in doses if d.kind == kind]
             if of_kind:
                 _render_doses(KIND_TEXTS[kind]["doses"], of_kind, refresh, tour=f"health-doses-{kind}")
+        _render_week("Últimos 7 días", me["treatments"], week)
         for person in others:
             if person["doses"]:
                 _render_doses(f"Tomas de hoy de {person['name']}",
                               sorted(person["doses"], key=lambda d: hs.KINDS.index(d.kind)),  # medical first
                               refresh, owner_id=person["id"])
+            _render_week(f"Últimos 7 días de {person['name']}", person["treatments"], week)
 
         for kind in hs.KINDS:
             texts = KIND_TEXTS[kind]
@@ -201,7 +213,8 @@ def _render_caregivers(care: dict, refresh):
     with ui.card().classes("w-full p-4 gap-3"):
         ui.label(
             "Quien elijas ve tus tratamientos, suplementos y dolencias (aunque los ocultes a los demás), puede "
-            "marcar tus tomas y recibe un aviso si una pasa 30 minutos sin marcar. No ve lo que marcas "
+            "marcar tus tomas y anotar cuántas quedan, y recibe un aviso si una pasa 30 minutos sin marcar "
+            "o si algo se acaba. No ve lo que marcas "
             "«Solo para mí» ni puede cambiar lo que anotas."
         ).classes("text-xs text-muted")
         for c in care["mine"]:
@@ -256,13 +269,17 @@ def _render_person(person: dict, refresh):
         if not current_t and not current_a:
             ui.label("Nada actual.").classes("text-sm text-muted px-4 pb-3")
         for t in sorted(current_t, key=lambda t: hs.KINDS.index(t["kind"])):  # medical first
-            on_extra = None
+            on_extra = on_stock = None
             if person["in_my_care"] and t["state"] == hs.CURRENT:
                 def on_extra(t=t):
                     confirm_dialog(f"¿Anotar una toma de {t['name']}?",
                                    f"Queda como una toma extra de {person['name']}, a esta hora.", "Anotar",
                                    lambda: _take(t["id"], None, refresh, person["id"]), confirm_color="primary")
-            _render_treatment(t, None, editable=False, show_kind=True, on_extra=on_extra)
+
+                def on_stock(t=t):
+                    _stock_dialog(t, person, refresh)
+            _render_treatment(t, None, editable=False, show_kind=True, on_extra=on_extra,
+                              on_stock=on_stock)
         for a in current_a:
             _render_ailment(a, None, editable=False)
         _render_history(person, None, editable=False)
@@ -279,11 +296,11 @@ def _render_person(person: dict, refresh):
 def _render_doses(title: str, doses: list[hs.DoseSlot], refresh, *, owner_id: int | None = None,
                   tour: str | None = None):
     """
-    A list of today's doses: tick each one off when it's taken (↶ undoes it).
+    A list of today's doses: tick each one off when it's taken, or skip it (↶ undoes both).
     owner_id: whose they are, when it's someone in your care.
     """
     now = datetime.now(LOCAL_TZ).strftime("%H:%M")
-    left = sum(1 for d in doses if d.time and not d.taken)
+    left = sum(1 for d in doses if d.time and d.log_id is None)
     heading = section_title(title, left)
     if tour:
         tour_target(heading, tour)
@@ -291,22 +308,27 @@ def _render_doses(title: str, doses: list[hs.DoseSlot], refresh, *, owner_id: in
         for d in doses:
             with ui.element("div").classes("hogar-row").props(f'data-dose="{d.treatment_id}-{d.time or "extra"}"'):
                 ui.label(d.time or "Extra").classes(
-                    "w-12 text-sm font-semibold " + ("text-muted" if d.taken else "")
+                    "w-12 text-sm font-semibold " + ("text-muted" if d.log_id else "")
                 )
                 with ui.column().classes("gap-0 flex-1 min-w-0 hogar-wrap"):
                     ui.label(d.name).classes("font-medium" + (" text-muted line-through" if d.taken else ""))
-                    if d.taken:
-                        by = f" · la marcó {d.marked_by}" if d.marked_by else ""
+                    by = f" · la marcó {d.marked_by}" if d.marked_by else ""
+                    if d.skipped:
+                        ui.label(f"Omitida{by}").classes("text-xs text-muted")
+                    elif d.taken:
                         ui.label(f"Tomada a las {local_time(d.taken_at)}{by}").classes("text-xs text-positive")
                     elif d.time <= now:  # due from its time on
                         ui.label("Pendiente" + (f" · {d.dose}" if d.dose else "")).classes("text-xs text-warning")
                     elif d.dose:
                         ui.label(d.dose).classes("text-xs text-muted")
-                if d.taken:
+                if d.log_id:
                     ui.button(icon="undo", on_click=lambda d=d: _untake(d, refresh, owner_id)).props(
                         "flat round dense color=subtle aria-label='Deshacer toma'"
                     )
                 else:
+                    ui.button("Omitir", on_click=lambda d=d: _skip(d, refresh, owner_id)).props(
+                        "flat dense no-caps color=subtle size=sm aria-label='Omitir toma'"
+                    )
                     check_circle_button(lambda d=d: _take(d.treatment_id, d.time, refresh, owner_id),
                                         label="Marcar como tomada")
 
@@ -326,6 +348,20 @@ def _take(treatment_id: int, time: str | None, refresh, owner_id: int | None = N
     refresh()
 
 
+def _skip(d: hs.DoseSlot, refresh, owner_id: int | None = None):
+    current = require_role()
+    if current is None:
+        return
+    try:
+        with get_db() as db:
+            hs.skip_dose(db, owner_id or current["id"], d.treatment_id, d.time, by=current["id"])
+    except ValueError as e:
+        show_error(str(e))
+        return
+    ui.notify("Toma omitida", type="info", position="top")
+    refresh()
+
+
 def _untake(d: hs.DoseSlot, refresh, owner_id: int | None = None):
     current = require_role()
     if current is None:
@@ -336,8 +372,58 @@ def _untake(d: hs.DoseSlot, refresh, owner_id: int | None = None):
     except ValueError as e:
         show_error(str(e))
         return
-    ui.notify("Toma quitada", type="info", position="top")
+    ui.notify("Marca quitada", type="info", position="top")
     refresh()
+
+
+# How each day of the week summary went: icon, color and what it means
+DAY_MARKS = {
+    "taken": ("check_circle", "text-positive", "todo tomado"),
+    "partial": ("remove_circle", "text-warning", "alguna sin tomar"),
+    "missed": ("cancel", "text-negative", "sin tomar"),
+    "skipped": ("do_not_disturb_on", "text-muted", "omitida"),
+}
+
+
+def _day_mark(day: dict) -> str | None:
+    """Which of DAY_MARKS a day of a dose_history gets; None when no dose was due yet."""
+    if day["missed"]:
+        return "partial" if day["taken"] else "missed"
+    if day["skipped"]:
+        return "partial" if day["taken"] else "skipped"
+    return "taken" if day["taken"] else None
+
+
+def _render_week(title: str, treatments: list[dict], week: dict[int, dict]):
+    """The last days' doses of these treatments: how many were taken, and a mark per day."""
+    histories = [(t["name"], week[t["id"]]) for kind in hs.KINDS for t in treatments  # medical first
+                 if t["kind"] == kind and t["id"] in week]
+    if not histories:
+        return
+    section_title(title)
+    today = local_today()
+    days = [today - timedelta(days=n) for n in range(WEEK_DAYS - 1, -1, -1)]
+    with ui.card().classes("w-full p-0 gap-0 overflow-hidden"):
+        for name, history in histories:
+            by_day = {day["day"]: day for day in history["days"]}
+            with ui.element("div").classes("hogar-row").props("data-week"):
+                with ui.column().classes("gap-1 flex-1 min-w-0 hogar-wrap"):
+                    with ui.row().classes("w-full items-baseline gap-x-2 gap-y-0"):
+                        ui.label(name).classes("font-medium")
+                        text = f"{history['taken']} de {history['due']} toma{'s' if history['due'] != 1 else ''}"
+                        if history["skipped"]:
+                            text += f" · {history['skipped']} omitida{'s' if history['skipped'] != 1 else ''}"
+                        ui.label(text).classes("text-xs text-muted")
+                    with ui.row().classes("w-full justify-between no-wrap gap-0"):
+                        for day in days:
+                            mark = _day_mark(by_day[day.isoformat()]) if day.isoformat() in by_day else None
+                            icon, color, meaning = DAY_MARKS.get(
+                                mark, ("radio_button_unchecked", "text-gray-300", "sin tomas"))
+                            with ui.column().classes("items-center gap-0").props(
+                                f'role=img aria-label="{format_day(day)}: {meaning}"'
+                            ):
+                                ui.icon(icon, size="22px").classes(color)
+                                ui.label(WEEKDAY_NAMES[day.weekday()][:2]).classes("text-xs text-muted")
 
 
 def _render_history(person: dict, refresh, *, editable: bool):
@@ -374,10 +460,12 @@ def _tags(entry: dict):
         pill("Agente", "info", icon="smart_toy")
 
 
-def _render_treatment(t: dict, refresh, *, editable: bool, show_kind: bool = False, on_extra=None):
+def _render_treatment(t: dict, refresh, *, editable: bool, show_kind: bool = False, on_extra=None,
+                      on_stock=None):
     """
     One treatment. show_kind: label the supplements, in lists where both kinds
-    are together. on_extra: a button to note an extra dose (for a caregiver).
+    are together. on_extra: a button to note an extra dose, on_stock:
+    one to say how many are left (both for a caregiver).
     """
     row = ui.element("div").classes("hogar-row" + (" hogar-row--tappable cursor-pointer" if editable else ""))
     if editable:
@@ -400,12 +488,21 @@ def _render_treatment(t: dict, refresh, *, editable: bool, show_kind: bool = Fal
                 with ui.row().classes("items-center gap-1 text-xs text-muted"):
                     ui.icon("notifications_active" if t["reminders"] else "schedule", size="14px")
                     ui.label(" · ".join(t["dose_times"]))
+            if (editable or on_stock) and t["stock"] is not None and t["state"] != hs.FINISHED:
+                label = hs.stock_label(t["stock"], t["days_left"])
+                if t["low"]:
+                    pill(f"Se acaba · {label}", "warning", icon="inventory_2")
+                else:
+                    ui.label(label).classes("text-xs text-muted")
             extra = " · ".join(x for x in (
                 t["reason"],
                 _dates_label(t["start_date"], t["end_date"], since="Desde el", until="Hasta el"),
             ) if x)
             if extra:
                 ui.label(extra).classes("text-xs text-muted")
+        if on_stock:
+            ui.button(icon="inventory_2", on_click=lambda: on_stock()).props(
+                "flat round dense color=primary aria-label='Anotar cuántas quedan'")
         if on_extra:
             ui.button(icon="add", on_click=lambda: on_extra()).props(
                 "flat round dense color=primary aria-label='Anotar una toma'")
@@ -444,6 +541,11 @@ def _date_input(label: str, value: date | None):
     ).classes("w-full")
 
 
+def _number(value: float | None) -> str:
+    """A number as people write it here: '30', '0,5'; '' for none."""
+    return "" if value is None else f"{value:g}".replace(".", ",")
+
+
 def _save(change, message: str, dialog, refresh) -> None:
     """Run `change(db, user_id)` for the logged-in person, then close the dialog (if any) and refresh; show what went wrong."""
     current = require_role()
@@ -459,6 +561,33 @@ def _save(change, message: str, dialog, refresh) -> None:
         dialog.close()
     show_success(message)
     refresh()
+
+
+def _stock_inputs(t: dict | None):
+    """The two fields to count what's left of a treatment."""
+    with ui.row().classes("w-full gap-2 no-wrap"):
+        stock = ui.input("Cuántas quedan", value=_number(t["stock"]) if t else "", placeholder="30").classes(
+            "flex-1 min-w-0").props("outlined dense inputmode=decimal")
+        per_dose = ui.input("Cuántas por toma", value=_number(t["units_per_dose"]) if t else "1").classes(
+            "flex-1 min-w-0").props("outlined dense inputmode=decimal")
+    ui.label("Pastillas, ml… Cada toma las descuenta y te avisamos antes de que se acaben. "
+             "Vacío: sin llevar la cuenta.").classes("text-xs text-muted -mt-2")
+    return stock, per_dose
+
+
+def _stock_dialog(t: dict, person: dict, refresh):
+    """How many are left of a treatment of someone in your care."""
+    with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
+        ui.label(f"{t['name']} de {person['name']}").classes("text-base font-semibold hogar-wrap")
+        stock, per_dose = _stock_inputs(t)
+        with ui.row().classes("w-full gap-2 mt-1"):
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
+            ui.button("Guardar", on_click=lambda: _save(
+                lambda db, uid: hs.set_stock(db, person["id"], t["id"], stock.value, per_dose.value, by=uid),
+                "Cuenta guardada", dialog, refresh,
+            )).classes("flex-1").props("color=primary")
+    dialog.on("hide", dialog.delete)
+    dialog.open()
 
 
 def _treatment_dialog(t: dict | None, refresh, new_kind: str = KIND_MEDICAL):
@@ -477,6 +606,7 @@ def _treatment_dialog(t: dict | None, refresh, new_kind: str = KIND_MEDICAL):
                          placeholder="08:00, 16:00, 24:00").classes("w-full").props(
             "outlined dense hint='Separadas por comas. Vacío: sin horario fijo (si hay dolor…)'")
         reminders = ui.checkbox("Recordarme a esas horas", value=t["reminders"] if t else True)
+        stock, per_dose = _stock_inputs(t)
         start = _date_input("Desde", t["start_date"] if t else local_today())
         end = _date_input("Hasta (vacío: sin fecha de fin)", t["end_date"] if t else None)
         notes = ui.textarea("Notas", value=t["notes"] if t else "").classes("w-full").props(
@@ -497,8 +627,12 @@ def _treatment_dialog(t: dict | None, refresh, new_kind: str = KIND_MEDICAL):
         show_kind()
         kind.on_value_change(show_kind)
 
+        opened_stock = stock.value
+
         def fields() -> dict:
-            return {"kind": kind.value, "name": name.value or "", "dose": dose.value or "", "schedule": schedule.value or "",
+            # The count only if it was changed here: a dose may have been marked elsewhere meanwhile
+            count = {"stock": stock.value} if (stock.value or "") != opened_stock else {}
+            return {**count, "units_per_dose": per_dose.value, "kind": kind.value, "name": name.value or "", "dose": dose.value or "", "schedule": schedule.value or "",
                     "reason": reason.value or "", "start_date": start.value or None,
                     "end_date": end.value or None, "notes": notes.value or "", "private": private.value,
                     "dose_times": times.value or "", "reminders": reminders.value}

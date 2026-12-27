@@ -215,3 +215,39 @@ def test_what_the_alert_says(leo, ana, pushes, hides):
     [(ids, title, body)] = pushes
     assert ids == [ana] and title == "Leo: toma sin marcar" and "08:00" in body
     assert ("Losartán" in body) is not hides  # not on the lock screen if he hides it
+
+
+# ---------- Skipping doses and counting the stock for someone else ----------
+
+def test_a_caregiver_skips_a_dose_and_isnt_alerted(users, leo, ana):
+    t = treatment(leo)
+    secret = treatment(leo, name="Privado", private=True)
+    with get_db() as db:
+        log = hs.skip_dose(db, leo, t, "08:00", by=ana).id
+        [dose] = hs.care_doses_for_day(db, ana, leo)
+        assert (dose.skipped, dose.marked_by) == (True, db.get(User, ana).name)
+        for other, which in [(users[ROLE_MANAGER], t), (ana, secret)]:
+            with pytest.raises(ValueError, match="No se encontró"):
+                hs.skip_dose(db, leo, which, "08:00", by=other)
+            with pytest.raises(ValueError, match="No se encontró"):
+                hs.set_stock(db, leo, which, 9, by=other)
+    assert missed(at(8, 30)) == []
+    with get_db() as db:
+        hs.untake_dose(db, leo, log, by=ana)
+    assert [m[1] for m in missed(at(8, 31))] == ["Losartán 50 mg"]
+
+
+def test_a_caregiver_counts_whats_left_and_hears_when_it_runs_out(leo, ana, pushes):
+    t = treatment(leo)
+    treatment(leo, name="Privado", private=True, stock=1)
+    with get_db() as db:
+        hs.set_stock(db, leo, t, "14", "2", by=ana)
+    assert push_service.low_stock_reminders(at(10)) == 1  # only the private one, to Leo
+    assert [p[0] for p in pushes] == [[leo]]
+    pushes.clear()
+    with get_db() as db:
+        hs.take_dose(db, leo, t, "08:00", by=ana)
+        assert db.get(Treatment, t).stock == 12
+    assert push_service.low_stock_reminders(at(11)) == 1
+    assert [(p[0], p[1]) for p in pushes] == [([leo], "Se acaba tu medicina: Losartán 50 mg"),
+                                              ([ana], "Leo: se acaba su medicina Losartán 50 mg")]
