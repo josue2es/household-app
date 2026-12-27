@@ -104,7 +104,7 @@ def test_ana_adds_and_deletes_a_shift(open_app, base_url):
 
     row(ana, "07:00 – 12:15").click()
     ana.locator(".q-dialog").get_by_role("button", name="Borrar").click()
-    ana.locator(".q-dialog").last.get_by_role("button", name="Borrar").click()
+    ana.locator(".q-dialog", has_text="¿Borrar este turno?").get_by_role("button", name="Borrar").click()
     expect(ana.get_by_text("Sin turnos esta semana")).to_be_visible()
 
 
