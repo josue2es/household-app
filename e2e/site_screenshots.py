@@ -123,7 +123,7 @@ def seed_family(photos: dict[str, bytes]) -> None:
                                password_hash=password_hash, news_seen=changelog.latest_id())
             db.add(users[name])
         db.flush()
-        rosa, marta, elena, leo = (users[n] for n in ("Rosa", "Marta", "Elena", "Leo"))
+        ana, rosa, marta, elena, leo = (users[n] for n in ("Ana", "Rosa", "Marta", "Elena", "Leo"))
 
         # --- Chores, done almost every day for eight weeks ---
         start = local(today - timedelta(days=56), 7)
@@ -187,7 +187,9 @@ def seed_family(photos: dict[str, bytes]) -> None:
             if notes.get(entry.item.name):
                 set_note(db, entry.id, notes[entry.item.name])
 
-        # --- Health: a grandmother and a child ---
+        # --- Health: a grandmother and a child, both in Ana's care ---
+        for person in (elena, leo):
+            hs.add_caregiver(db, person.id, ana.id)
         month_ago = today - timedelta(days=30)
         pressure = hs.add_treatment(db, elena.id, name="Losartán 50 mg", dose="1 tableta", reason="Presión alta",
                                     schedule="Mañana y noche", dose_times="08:00, 20:00", reminders=True,
@@ -200,9 +202,10 @@ def seed_family(photos: dict[str, bytes]) -> None:
         for treatment in (pressure, calcium):
             hs.take_dose(db, elena.id, treatment.id, "08:00").taken_at = local(today, 8, 4)
         hs.add_ailment(db, elena.id, name="Dolor de rodilla", severity=1, started_on=today - timedelta(days=3))
-        hs.add_treatment(db, leo.id, name="Amoxicilina 250 mg", dose="5 ml", reason="Infección de garganta",
+        antibiotic = hs.add_treatment(db, leo.id, name="Amoxicilina 250 mg", dose="5 ml", reason="Infección de garganta",
                          schedule="Cada 8 horas, por 7 días", start_date=today - timedelta(days=2),
                          end_date=today + timedelta(days=4), dose_times="06:00, 14:00, 22:00")
+        hs.take_dose(db, leo.id, antibiotic.id, "06:00", by=ana.id).taken_at = local(today, 6, 10)
         hs.add_ailment(db, leo.id, name="Dolor de garganta", severity=2, started_on=today - timedelta(days=3))
 
 
@@ -281,7 +284,7 @@ def main() -> None:
             ana = phone("Ana")
             shot(ana, "estadisticas", "/stats")
             shot(ana, "compras", "/groceries")
-            shot(ana, "salud-casa", "/health", scroll_to="La casa")
+            shot(ana, "salud-cuidado", "/health")
             shot(phone("Elena"), "salud", "/health")
         finally:
             app.terminate()
