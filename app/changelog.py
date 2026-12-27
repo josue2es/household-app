@@ -41,6 +41,16 @@ class Entry:
 
 
 CHANGELOG: list[Entry] = [
+    Entry(18, date(2026, 12, 27), "Entrada y salida",
+          {
+              ROLE_ADMIN: "La ama de llaves registra su entrada y su salida en Tareas. Mira sus horas de cada "
+                          "semana, y corrige lo que haga falta, en tu menú → «Entradas y salidas».",
+              ROLE_MANAGER: "La ama de llaves registra su entrada y su salida en Tareas. Mira sus horas de cada "
+                            "semana, y corrige lo que haga falta, en tu menú → «Entradas y salidas».",
+              ROLE_HOUSEKEEPER: "En Tareas, toca «Registrar entrada» al llegar y «Registrar salida» al irte. "
+                                "Tus horas de cada semana están en tu menú → «Mis horas».",
+          },
+          icon="schedule", roles=(ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER), link=("Ver las horas", "/shifts")),
     Entry(17, date(2026, 12, 27), "Signos vitales con gráficas",
           "En Salud anota la presión, la glucosa, el peso y la temperatura, tuyos o de quien cuidas, y toca uno "
           "para ver su gráfica. Solo los ven cada persona y quien la cuida.",

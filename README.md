@@ -61,9 +61,9 @@ Every user has one of four roles. It decides which tabs they see at the bottom a
 
 | Role | Shown as | Tabs | Can |
 |---|---|---|---|
-| `admin` | Administrador | Tareas, Revisión, Compras, Salud, Usuarios | See everything the housekeeper and the manager do (on Revisión they can't rate, but can delete pending checks); create and manage manager, housekeeper and family accounts; add, edit, assign and delete tasks |
-| `manager` | Supervisor | Revisión, Tareas, Compras, Salud | Rate the housekeeper's photos, inspect 2 more tasks a day with their own photo, comment; add, edit, assign and delete tasks |
-| `housekeeper` | Ama de llaves | Tareas, Compras, Evaluaciones, Salud | Do the chores, prove 2 of them with a photo each day, read the manager's ratings and comments |
+| `admin` | Administrador | Tareas, Revisión, Compras, Salud, Usuarios | See everything the housekeeper and the manager do (on Revisión they can't rate, but can delete pending checks); create and manage manager, housekeeper and family accounts; add, edit, assign and delete tasks; see and correct the [working hours](#entradas-y-salidas-working-hours) |
+| `manager` | Supervisor | Revisión, Tareas, Compras, Salud | Rate the housekeeper's photos, inspect 2 more tasks a day with their own photo, comment; add, edit, assign and delete tasks; see and correct the working hours |
+| `housekeeper` | Ama de llaves | Tareas, Compras, Evaluaciones, Salud | Do the chores, prove 2 of them with a photo each day, read the manager's ratings and comments, record when they arrive and leave |
 | `family` | Familiar | Tareas, Compras, Salud | Do the tasks assigned to them (they don't see the unassigned ones, which are the housekeeper's chores, nor her photo tasks) |
 
 Everyone uses **Salud** and the shopping list.
@@ -98,6 +98,18 @@ Photos are shrunk to at most 1600 px and saved as JPEG (a few hundred KB each) i
 If several housekeepers have accounts, they share the same daily checks and feedback (tasks belong to the household, not to a person).
 
 ---
+
+### Entradas y salidas (Working hours)
+
+The housekeeper taps **Registrar entrada** on **Tareas** when they arrive and **Registrar salida** when they leave (**Deshacer** takes back a tap made by mistake). Several shifts a day are fine, e.g. with a long lunch out. **Mis horas** (avatar menu) shows each week's shifts and the total.
+
+Admins and managers see on **Tareas** who is working now, and in **Entradas y salidas** (avatar menu) everyone's weeks. Tap a shift to correct its times or delete it; **Agregar un turno** notes one that wasn't recorded. A corrected shift says who corrected it, and the housekeeper sees that too, but can't change past times. Family members don't see any of this.
+
+- A shift belongs to the day it started, even if it ends after midnight.
+- **A forgotten exit**: 16 hours after an entry without an exit (`MAX_SHIFT` in `app/services/shift_service.py`), the shift is marked *Falta la salida*. It counts no hours until an admin or manager notes the exit, and doesn't stop the next day's entry.
+- The time is the server's when the button is tapped, not the phone's. The app doesn't check where the phone is.
+
+Code: `app/pages/shifts_page.py`, `app/services/shift_service.py`.
 
 ### Salud (Health)
 
@@ -220,7 +232,7 @@ The app follows the phone's light/dark setting. To pin it, tap your avatar → *
 
 | Role | What it shows |
 |---|---|
-| Ama de llaves | Tareas (progress, completing a task, flexible tasks, completed ones), photo tasks, the week view, Compras, Evaluaciones, Salud, the avatar menu |
+| Ama de llaves | Recording their entry and exit, Tareas (progress, completing a task, flexible tasks, completed ones), photo tasks, the week view, Compras, Evaluaciones, Salud, the avatar menu |
 | Supervisor | Revisión (days, rating photos, inspections), creating and organizing tasks, Compras, Salud, Estadísticas and Días libres |
 | Administrador | Organizing tasks, Revisión, Usuarios, Compras, Salud, Estadísticas and Días libres |
 | Familiar | Tareas, the week view, Compras, Salud, the avatar menu |
@@ -550,7 +562,7 @@ Besides the web UI, the app runs a second server that exposes tasks, the shoppin
 
 | Key | Made with | Who the agent is | Can |
 |---|---|---|---|
-| The household's shared key | `MCP_API_KEY` in `.env` | The household | Tasks and groceries, as anyone (it names the `user_name` who does each thing). No health information |
+| The household's shared key | `MCP_API_KEY` in `.env` | The household | Tasks and groceries, as anyone (it names the `user_name` who does each thing), and reading the working hours. No health information |
 | A person's own key (`hogar_…`) | **Salud** → *Crear una clave*, or the [Admin CLI](#agent-keys) | That person | What their role can do in the app: housekeepers and family members can't create or delete tasks, and see the tasks they see in the app. It acts only as that person (`user_name` can be left out). It reads and updates **only that person's** health information |
 
 The agent sends either one as `Authorization: Bearer <key>` (SSE mode). In stdio mode, put a personal key in the `MCP_USER_KEY` environment variable of the server's process (in the client's JSON config, under `"env"`); without it, the agent is the household. A key that was revoked or mistyped is refused.
@@ -584,6 +596,7 @@ In `stdio` mode, `--directory` makes uv switch to the project folder before runn
 | `complete_task(task_id, user_name)` | Mark a task done (refused for photo tasks: those need a photo from the app). With a personal key, `user_name` can be left out |
 | `add_task(name, frequency_type, frequency_value, description)` | Create a task (same frequency types as the Admin CLI). Not with a housekeeper's or family member's key |
 | `delete_task(task_id)` | Soft-deactivate a task. Not with a housekeeper's or family member's key |
+| `get_work_hours(week_of)` | The housekeeper's [entries, exits and hours](#entradas-y-salidas-working-hours) of one week (this one by default). Read only; a housekeeper's key sees only their own, a family member's none |
 | `get_shopping_list` | Items currently pending on the shopping list |
 | `add_to_shopping_list(item_name, user_name)` | Add an item (new items default to category "Otros") |
 | `mark_item_purchased(entry_id)` | Mark an item as bought |
@@ -804,6 +817,7 @@ SQLite file: `data/household.db`
 | `task_checks` | The [daily photo checks](#daily-photo-checks): day, kind (`photo` / `inspection`), task, photo, and the manager's rating and comment |
 | `check_draws` | The days whose checks have been drawn, so deleting checks never triggers a new draw |
 | `days_off` | The housekeeper's days off (no checks drawn) |
+| `work_shifts` | The housekeeper's [entries and exits](#entradas-y-salidas-working-hours), and who corrected them |
 | `push_subscriptions` | The phones that turned [notifications](#notifications) on, one row per phone |
 | `app_state` | Small values kept across restarts (the day of the last morning reminder) |
 | `grocery_items` | Item catalog with purchase counts for autocomplete sorting |

@@ -25,7 +25,7 @@ from app.services.photo_service import photo_file
 from app.pages import (
     login_page, tasks_page, add_task_page, groceries_page,
     review_page, feedback_page, users_page, manage_tasks_page, days_off_page, stats_page, help_page,
-    health_page, vitals_page,
+    health_page, vitals_page, shifts_page,
 )
 
 
@@ -110,6 +110,14 @@ def days_off():
     user = _page_user(ROLE_ADMIN, ROLE_MANAGER)
     if user:
         days_off_page.render(user)
+
+
+@ui.page("/shifts")
+def shifts(week: str | None = None):
+    """The housekeeper's entries and exits: their own, or everyone's for admins and managers."""
+    user = _page_user(ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER)
+    if user:
+        shifts_page.render(user, week)
 
 
 @ui.page("/groceries")

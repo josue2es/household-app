@@ -154,6 +154,10 @@ def _account_menu(user: dict, dark: ui.dark_mode):
                 _menu_link("insights", "Estadísticas", "/stats")
                 _menu_link("checklist", "Todas las tareas", "/tasks/all")
                 _menu_link("beach_access", "Días libres", "/days-off")
+                _menu_link("schedule", "Entradas y salidas", "/shifts")
+                ui.separator()
+            elif user.get("role") == ROLE_HOUSEKEEPER:
+                _menu_link("schedule", "Mis horas", "/shifts")
                 ui.separator()
             with ui.menu_item(on_click=_handle_logout).classes("gap-3 text-negative"):
                 ui.icon("logout", size="20px")

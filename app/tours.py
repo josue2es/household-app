@@ -72,6 +72,12 @@ TASKS = Tour("tareas", "Tus tareas de hoy", "Completar tareas, y las que no tien
          "o para reactivar una (↶)."),
 ))
 
+CLOCK = Tour("horas", "Tu entrada y tu salida", "Registrar a qué hora llegas y te vas.", "schedule", (
+    Step("/tasks", "clock-card", "Tu entrada y tu salida",
+         "Toca «Registrar entrada» al llegar y «Registrar salida» al irte. En «Ver mis horas» está lo que "
+         "trabajaste cada semana. ¿Olvidaste registrar algo? Tu supervisor puede corregirlo."),
+))
+
 # Last on Tareas: the photo cards and the rows aren't there in the week view
 WEEK = Tour("semana", "La semana", "Lo que viene en los próximos 7 días.", "date_range", (
     Step("/tasks", "week-toggle", "Mira la semana",
@@ -201,10 +207,10 @@ ORGANIZE = Tour("organizar", "Organizar las tareas", "Crear tareas, elegir cada 
 STATS = Tour("estadisticas", "Tu menú: estadísticas y días libres", "Cómo va el trabajo, los días que la "
              "ama de llaves no trabaja, y lo demás de tu menú.", "insights", (
     Step(None, "avatar", "Tu menú",
-         "Estadísticas y Días libres están en tu menú, arriba a la derecha.",
+         "Estadísticas, Días libres y Entradas y salidas están en tu menú, arriba a la derecha.",
          tap=True, tap_hint="Toca tu inicial"),
     Step(None, "account-menu", "Tu menú",
-         "Desde aquí abres Estadísticas, Todas las tareas y Días libres. También activas las "
+         "Desde aquí abres Estadísticas, Todas las tareas, Días libres y Entradas y salidas (las horas de la ama de llaves). También activas las "
          "notificaciones, cambias entre modo claro y oscuro, y vuelves a ver esta guía o las "
          "novedades.", menu=True),
     Step("/stats", "stats-kpis", "Estadísticas",
@@ -268,7 +274,7 @@ MENU = Tour("menu", "Tu menú", "Notificaciones, modo oscuro, esta guía y las n
 
 # Each role's topics, in the order of its full tour.
 TOPICS: dict[str, list[Tour]] = {
-    ROLE_HOUSEKEEPER: [TASKS, PHOTOS, WEEK, SHOPPING, FEEDBACK, HEALTH, MENU],
+    ROLE_HOUSEKEEPER: [CLOCK, TASKS, PHOTOS, WEEK, SHOPPING, FEEDBACK, HEALTH, MENU],
     ROLE_MANAGER: [REVIEW, ORGANIZE, SHOPPING, HEALTH, STATS],
     ROLE_ADMIN: [ORGANIZE, REVIEW_ADMIN, USERS, SHOPPING, HEALTH, STATS],
     ROLE_FAMILY: [TASKS, WEEK, SHOPPING, HEALTH, MENU],

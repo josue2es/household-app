@@ -32,13 +32,14 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import os
 import secrets
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import date, timedelta, timezone
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from app.database import get_db
-from app.models import ROLE_ADMIN, ROLE_MANAGER, SOURCE_AGENT, User, Task, TaskCheck
+from app.models import ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_MANAGER, SOURCE_AGENT, User, Task, TaskCheck
 from app.services import health_service as hs
+from app.services import shift_service as shifts
 from app.services import vitals_service as vs
 from app.services.agent_key_service import user_for_key
 from app.services.task_service import (
@@ -79,6 +80,9 @@ mcp = MCPServer(
         "with their role's permissions: leave user_name empty. With a person's key the task "
         "tools show the tasks that person sees in the app (a family member: only the ones "
         "assigned to them), and only admins and managers can add or delete tasks.\n\n"
+        "Working hours. The housekeeper clocks in and out in the app; get_work_hours reads a week of it. "
+        "A housekeeper's key sees their own hours, an admin's or manager's everyone's, and a family "
+        "member's none. Clocking in and correcting a time are done only in the app.\n\n"
         "Health. The health tools work only with a person's own key, and only on that "
         "person's information. When the person mentions a medicine they started, changed or "
         "stopped, or something they feel or felt, keep their health information up to date: "
@@ -400,6 +404,58 @@ def delete_task(task_id: int, ctx: Context | None = None) -> str:
     for path in photos:
         delete_photo(path)
     return f"✓ Task '{name}' deactivated."
+
+
+@mcp.tool()
+def get_work_hours(week_of: str = "", ctx: Context | None = None) -> dict:
+    """
+    The housekeeper's working hours in one week (Monday to Sunday): when they
+    arrived and left each day. With a housekeeper's own key, only theirs;
+    family members can't see them. Read only: entries and exits are recorded
+    and corrected in the app.
+
+    Returns week_start, week_end and people: name, total_minutes, and shifts
+    with day (YYYY-MM-DD, the day it started), entry and exit (local time
+    HH:MM; the exit is null without one, and may be after midnight), minutes,
+    state (finished, working, or missing_exit: they forgot to record it, so
+    those hours aren't in the total) and corrected (an admin or manager
+    changed or added it).
+
+    Args:
+        week_of: Any day of the week wanted, YYYY-MM-DD; empty for this week.
+    """
+    caller = _caller(ctx)
+    if caller.is_person and caller.role not in (ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER):
+        return {"error": f"Only admins, managers and the housekeeper can see the working hours; {caller.name} can't."}
+    try:
+        monday = shifts.week_start(date.fromisoformat(week_of.strip()) if week_of.strip() else local_today())
+        sunday = monday + timedelta(days=6)
+    except (ValueError, OverflowError):
+        return {"error": f"Invalid date {week_of!r}: use YYYY-MM-DD."}
+    only = caller.user_id if caller.role == ROLE_HOUSEKEEPER else None
+    with get_db() as db:
+        return {
+            "week_start": monday.isoformat(),
+            "week_end": sunday.isoformat(),
+            "people": [
+                {
+                    "name": person.name,
+                    "total_minutes": person.minutes,
+                    "shifts": [
+                        {
+                            "day": s.day.isoformat(),
+                            "entry": f"{s.start:%H:%M}",
+                            "exit": f"{s.end:%H:%M}" if s.end else None,
+                            "minutes": s.minutes,
+                            "state": "missing_exit" if s.missing_exit else "working" if s.ongoing else "finished",
+                            "corrected": s.corrected_by is not None,
+                        }
+                        for s in person.shifts
+                    ],
+                }
+                for person in shifts.week(db, monday, only)
+            ],
+        }
 
 
 # ============================================================

@@ -280,6 +280,31 @@ class DayOff(Base):
 
 
 # ============================================================
+# WORK SHIFTS  (when the housekeeper arrives and leaves)
+# ============================================================
+class WorkShift(Base):
+    """
+    One stretch of work of a housekeeper, from their entry to their exit.
+    See app/services/shift_service.py for the rules.
+    """
+    __tablename__ = "work_shifts"
+    __table_args__ = (Index("ix_work_shifts_user_id_started_at", "user_id", "started_at"),)
+
+    id = Column(Integer, primary_key=True)
+    household_id = household_column()
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    started_at = Column(DateTime, nullable=False)  # UTC, to the minute
+    ended_at = Column(DateTime, nullable=True)     # None: still working, or the exit was forgotten
+    # The admin or manager who last corrected it (or added it), and when.
+    corrected_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    corrected_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<WorkShift user={self.user_id} {self.started_at} - {self.ended_at}>"
+
+
+# ============================================================
 # PUSH NOTIFICATIONS
 # ============================================================
 class PushSubscription(Base):
