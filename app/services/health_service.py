@@ -17,6 +17,13 @@ marks their doses, and is told when one isn't marked in time
 (missed_doses; sent by push_service). Private entries stay out of all of it.
 Caring for someone gives nothing to the caregiver's agent.
 
+Profiles: anyone can add a person who doesn't use the app (a small child, an
+older adult; users.has_login is False) and becomes their caregiver. Nobody
+logs in as them, so their caregivers do it all: add and change entries,
+rename them, choose other caregivers, and get the reminder at each dose
+time. The household doesn't see their entries unless a caregiver shares
+them. A person with an account keeps the rules above.
+
 A treatment is medical (prescribed for an ailment) or a supplement
 (`kind`). Both work the same way; the Salud page lists them apart.
 
@@ -50,6 +57,7 @@ from app.models import (
 )
 from app.services.check_service import local_today
 from app.services.task_service import LOCAL_TZ
+from app.services.user_service import create_profile, rename_profile
 
 SOURCES = (SOURCE_APP, SOURCE_AGENT)
 KINDS = (KIND_MEDICAL, KIND_SUPPLEMENT)  # in the order the Salud page shows them
@@ -99,6 +107,7 @@ class PersonHealth:
     is_me: bool
     hides_all: bool                      # they hide their health information from the others
     in_my_care: bool = False             # the viewer is their caregiver
+    managed: bool = False                # and they're a profile: the viewer keeps their entries
     treatments: list[Treatment] = field(default_factory=list)
     ailments: list[Ailment] = field(default_factory=list)
 
@@ -114,7 +123,8 @@ def household_health(db: Session, viewer_id: int) -> list[PersonHealth]:
     ailments = db.query(Ailment).order_by(Ailment.started_on.desc(), Ailment.id.desc()).all()
 
     people = {
-        u.id: PersonHealth(u.id, u.name, u.avatar_color, u.id == viewer_id, bool(u.health_private), u.id in in_care)
+        u.id: PersonHealth(u.id, u.name, u.avatar_color, u.id == viewer_id, bool(u.health_private), u.id in in_care,
+                           u.id in in_care and not u.has_login)
         for u in users
     }
     by_id = {u.id: u for u in users}
@@ -169,17 +179,62 @@ def possible_caregivers(db: Session, person_id: int) -> list[User]:
     if person is None:
         return []
     already = {u.id for u in caregivers_of(db, person_id)}
-    users = (db.query(User).filter(User.is_active.is_(True), User.household_id == person.household_id,
-                                   User.id != person_id).order_by(User.name))
+    users = (db.query(User).filter(User.is_active.is_(True), User.has_login.is_(True),
+                                   User.household_id == person.household_id, User.id != person_id).order_by(User.name))
     return [u for u in users if u.id not in already]
 
 
-def add_caregiver(db: Session, person_id: int, caregiver_id: int) -> None:
-    """This person names someone who looks after them. Call it only for the person themselves."""
+def _is_manager(db: Session, by: int, person_id: int) -> bool:
+    """Whether `by` keeps this person's profile: a caregiver of someone without an account."""
+    person = db.get(User, person_id)
+    return person is not None and not person.has_login and is_caregiver(db, by, person_id)
+
+
+def _check_may_edit(db: Session, by: int | None, owner_id: int) -> None:
+    """The owner (by=None), or a caregiver of a profile; to anyone else it reads as not found."""
+    if by is not None and by != owner_id and not _is_manager(db, by, owner_id):
+        raise ValueError("No se encontró ese registro")
+
+
+def add_person_in_care(db: Session, caregiver_id: int, name: str, *, shared: bool = False) -> User:
+    """
+    Add someone who doesn't use the app, with this person as their
+    caregiver. shared: the household sees their entries too. Raises ValueError.
+    """
+    caregiver = db.get(User, caregiver_id)
+    if caregiver is None or not caregiver.is_active:
+        raise ValueError("Usuario no encontrado")
+    person = create_profile(db, name, caregiver.household_id)
+    person.health_private = not shared
+    add_caregiver(db, person.id, caregiver_id)
+    return person
+
+
+def update_person_in_care(db: Session, person_id: int, *, by: int, name: str, shared: bool) -> None:
+    """Rename a profile, or change whether the household sees it."""
+    _check_may_edit(db, by, person_id)
+    person = db.get(User, person_id)
+    if person.has_login:
+        raise ValueError("No se encontró ese registro")
+    rename_profile(db, person, name)
+    person.health_private = not shared
+
+
+def archive_person_in_care(db: Session, person_id: int, *, by: int) -> None:
+    """Put a profile away, for all its caregivers. An admin can bring it back in Usuarios."""
+    if not _is_manager(db, by, person_id):
+        raise ValueError("No se encontró ese registro")
+    db.get(User, person_id).is_active = False
+    db.flush()
+
+
+def add_caregiver(db: Session, person_id: int, caregiver_id: int, *, by: int | None = None) -> None:
+    """This person names someone who looks after them. `by`: who does it, when it's a profile's caregiver."""
+    _check_may_edit(db, by, person_id)
     if person_id == caregiver_id:
         raise ValueError("Elige a otra persona")
     person, caregiver = db.get(User, person_id), db.get(User, caregiver_id)
-    if (person is None or caregiver is None or not caregiver.is_active
+    if (person is None or caregiver is None or not caregiver.is_active or not caregiver.has_login
             or caregiver.household_id != person.household_id):
         raise ValueError("Usuario no encontrado")
     if db.get(Caregiver, {"person_id": person_id, "caregiver_id": caregiver_id}) is None:
@@ -188,10 +243,13 @@ def add_caregiver(db: Session, person_id: int, caregiver_id: int) -> None:
 
 
 def remove_caregiver(db: Session, person_id: int, caregiver_id: int, *, by: int) -> None:
-    """End it, right away. `by` is who asks: the person or the caregiver, nobody else."""
+    """End it, right away. `by` is who asks: the person, the caregiver, or
+    another caregiver of a profile. A profile always keeps one: nobody else could reach it."""
     row = db.get(Caregiver, {"person_id": person_id, "caregiver_id": caregiver_id})
-    if row is None or by not in (person_id, caregiver_id):
+    if row is None or not (by in (person_id, caregiver_id) or _is_manager(db, by, person_id)):
         raise ValueError("No se encontró ese cuidador")
+    if not db.get(User, person_id).has_login and [u.id for u in caregivers_of(db, person_id)] == [caregiver_id]:
+        raise ValueError("Es la única persona que lo cuida: elige antes a otra")
     db.delete(row)
     db.flush()
 
@@ -217,7 +275,9 @@ def health_fingerprint(db: Session) -> tuple:
     care = tuple(tuple(row) for row in db.query(Caregiver.person_id, Caregiver.caregiver_id)
                  .order_by(Caregiver.person_id, Caregiver.caregiver_id))
     stock = db.query(func.count(Treatment.stock), func.sum(Treatment.stock)).one()
-    return tuple(summary(Treatment)), tuple(summary(Ailment)), hidden, tuple(doses), tuple(stock), care
+    people = tuple(tuple(row) for row in db.query(User.id, User.name, User.is_active, User.has_login)
+                   .order_by(User.id))
+    return tuple(summary(Treatment)), tuple(summary(Ailment)), hidden, tuple(doses), tuple(stock), care, people
 
 
 # ---------- State on a given day ----------
@@ -380,14 +440,22 @@ def _check_dates(start: date | None, end: date | None, start_label: str, end_lab
 
 # ---------- Treatments ----------
 
-def add_treatment(db: Session, owner_id: int, *, source: str = SOURCE_APP, **fields) -> Treatment:
+def _for_caregiver(by: int | None, owner_id: int, fields: dict) -> dict:
+    """A profile's entries are never private: nobody could see them."""
+    return fields if by is None or by == owner_id else {**fields, "private": False}
+
+
+def add_treatment(db: Session, owner_id: int, *, source: str = SOURCE_APP, by: int | None = None,
+                  **fields) -> Treatment:
     """
     A new treatment for this person. Fields: name (required), dose, schedule,
     reason, start_date, end_date, notes, private, dose_times, reminders, kind
     (medical by default), stock (units left; None: not counted),
-    units_per_dose (1 by default). Raises ValueError with a message for the user.
+    units_per_dose (1 by default). `by`, here and below: who does it, when it's a
+    profile's caregiver. Raises ValueError with a message for the user.
     """
-    fields = _clean_treatment(fields)
+    _check_may_edit(db, by, owner_id)
+    fields = _clean_treatment(_for_caregiver(by, owner_id, fields))
     if "name" not in fields:
         raise ValueError("Escribe el nombre")
     _check_dates(fields.get("start_date"), fields.get("end_date"), "El inicio", "El fin")
@@ -401,10 +469,11 @@ def add_treatment(db: Session, owner_id: int, *, source: str = SOURCE_APP, **fie
 
 
 def update_treatment(db: Session, owner_id: int, treatment_id: int, *, source: str = SOURCE_APP,
-                     **fields) -> Treatment:
+                     by: int | None = None, **fields) -> Treatment:
     """Change the given fields of one of this person's treatments (a date set to None clears it)."""
+    _check_may_edit(db, by, owner_id)
     treatment = _owned(db, Treatment, treatment_id, owner_id)
-    fields = _clean_treatment(fields)
+    fields = _clean_treatment(_for_caregiver(by, owner_id, fields))
     start = fields.get("start_date", treatment.start_date)
     end = fields.get("end_date", treatment.end_date)
     _check_dates(start, end, "El inicio", "El fin")
@@ -423,17 +492,19 @@ def update_treatment(db: Session, owner_id: int, treatment_id: int, *, source: s
 
 
 def end_treatment(db: Session, owner_id: int, treatment_id: int, day: date | str | None = None, *,
-                  source: str = SOURCE_APP) -> Treatment:
+                  source: str = SOURCE_APP, by: int | None = None) -> Treatment:
     """Mark a treatment as finished on `day` (today by default)."""
+    _check_may_edit(db, by, owner_id)
     day = _date(day, "Fin") or local_today()
     treatment = _owned(db, Treatment, treatment_id, owner_id)
     if treatment.start_date and treatment.start_date > day:
         raise ValueError("Ese tratamiento todavía no empieza: bórralo si ya no va")
-    return update_treatment(db, owner_id, treatment_id, source=source, end_date=day)
+    return update_treatment(db, owner_id, treatment_id, source=source, by=by, end_date=day)
 
 
-def delete_treatment(db: Session, owner_id: int, treatment_id: int) -> None:
+def delete_treatment(db: Session, owner_id: int, treatment_id: int, *, by: int | None = None) -> None:
     """Delete it, with its doses and reminders (end_treatment keeps them)."""
+    _check_may_edit(db, by, owner_id)
     treatment = _owned(db, Treatment, treatment_id, owner_id)
     for model in (DoseLog, DoseReminder, MissedDoseAlert):
         db.query(model).filter(model.treatment_id == treatment.id).delete()
@@ -443,12 +514,14 @@ def delete_treatment(db: Session, owner_id: int, treatment_id: int) -> None:
 
 # ---------- Ailments ----------
 
-def add_ailment(db: Session, owner_id: int, *, source: str = SOURCE_APP, **fields) -> Ailment:
+def add_ailment(db: Session, owner_id: int, *, source: str = SOURCE_APP, by: int | None = None,
+                **fields) -> Ailment:
     """
     Note an ailment for this person. Fields: name (required), started_on
     (today by default), ended_on, severity (1-3), notes, private.
     """
-    fields = _clean_ailment(fields)
+    _check_may_edit(db, by, owner_id)
+    fields = _clean_ailment(_for_caregiver(by, owner_id, fields))
     if "name" not in fields:
         raise ValueError("Escribe qué sientes o tienes")
     fields["started_on"] = fields.get("started_on") or local_today()
@@ -462,10 +535,11 @@ def add_ailment(db: Session, owner_id: int, *, source: str = SOURCE_APP, **field
 
 
 def update_ailment(db: Session, owner_id: int, ailment_id: int, *, source: str = SOURCE_APP,
-                   **fields) -> Ailment:
+                   by: int | None = None, **fields) -> Ailment:
     """Change the given fields of one of this person's ailments."""
+    _check_may_edit(db, by, owner_id)
     ailment = _owned(db, Ailment, ailment_id, owner_id)
-    fields = _clean_ailment(fields)
+    fields = _clean_ailment(_for_caregiver(by, owner_id, fields))
     if "started_on" in fields and fields["started_on"] is None:
         raise ValueError("Desde: falta la fecha")
     _check_dates(fields.get("started_on", ailment.started_on), fields.get("ended_on", ailment.ended_on),
@@ -478,13 +552,14 @@ def update_ailment(db: Session, owner_id: int, ailment_id: int, *, source: str =
 
 
 def end_ailment(db: Session, owner_id: int, ailment_id: int, day: date | str | None = None, *,
-                source: str = SOURCE_APP) -> Ailment:
+                source: str = SOURCE_APP, by: int | None = None) -> Ailment:
     """It's over: mark the ailment as ended on `day` (today by default)."""
     day = _date(day, "Hasta") or local_today()
-    return update_ailment(db, owner_id, ailment_id, source=source, ended_on=day)
+    return update_ailment(db, owner_id, ailment_id, source=source, by=by, ended_on=day)
 
 
-def delete_ailment(db: Session, owner_id: int, ailment_id: int) -> None:
+def delete_ailment(db: Session, owner_id: int, ailment_id: int, *, by: int | None = None) -> None:
+    _check_may_edit(db, by, owner_id)
     db.delete(_owned(db, Ailment, ailment_id, owner_id))
     db.flush()
 
@@ -817,6 +892,10 @@ class Reminder:
     private: bool
     kind: str
     seconds_left: int  # until REMINDER_WINDOW ends: after that, it must not arrive
+    # For a profile, who has no phone here: their caregivers are reminded instead
+    person: str | None = None
+    caregiver_ids: list[int] = field(default_factory=list)
+    hidden: bool = False  # the household doesn't see it: don't name the medicine
 
 
 def due_reminders(db: Session, now: datetime) -> list[Reminder]:
@@ -848,8 +927,12 @@ def due_reminders(db: Session, now: datetime) -> list[Reminder]:
                     db.flush()
             except IntegrityError:
                 continue  # already sent
-            reminders.append(Reminder(t.user_id, t.id, t.name, t.dose, time, t.private, t.kind,
-                                      int((at + REMINDER_WINDOW - now).total_seconds())))
+            reminder = Reminder(t.user_id, t.id, t.name, t.dose, time, t.private, t.kind,
+                                int((at + REMINDER_WINDOW - now).total_seconds()))
+            if not t.user.has_login:
+                reminder.person, reminder.hidden = t.user.name, bool(t.user.health_private)
+                reminder.caregiver_ids = [u.id for u in caregivers_of(db, t.user_id)]
+            reminders.append(reminder)
     return reminders
 
 

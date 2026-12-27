@@ -20,7 +20,8 @@ What is sent, and when:
   - a new proof photo -> managers ("Nueva foto para revisar")
   - a new or edited rating -> housekeepers ("Nueva evaluación")
   - every morning at PUSH_REMINDER_HOUR -> housekeepers, except on days off
-  - at each dose time of a treatment, if not taken yet -> its owner
+  - at each dose time of a treatment, if not taken yet -> its owner, or the
+    caregivers of someone who doesn't use the app
     (any role; a private treatment's name isn't shown on the lock screen)
   - a dose still not marked 30 minutes after its time -> its owner's caregivers
     (never about a private treatment)
@@ -254,7 +255,14 @@ def dose_reminders(now: datetime) -> int:
     with get_db() as db:
         reminders = due_reminders(db, now)
     for r in reminders:
-        if r.private:
+        to = [r.user_id]
+        if r.person:
+            to = r.caregiver_ids
+            what = "suplemento" if r.kind == KIND_SUPPLEMENT else "medicina"
+            title = f"{r.person}: hora de su {what}" + ("" if r.hidden else f" {r.name}")
+            body = (f"{r.dose + ' · ' if r.dose and not r.hidden else ''}toma de las {r.time}. "
+                    "Márcala en Salud cuando la tome.")
+        elif r.private:
             # The notification shows on the lock screen: don't say which medicine
             title, body = "Hora de tu medicina", f"Tienes una toma de las {r.time}. Toca para verla."
         else:
@@ -263,7 +271,7 @@ def dose_reminders(now: datetime) -> int:
             body = f"{r.dose + ' · ' if r.dose else ''}toma de las {r.time}. Márcala en Salud al tomarla."
         # Too late, a reminder could lead to a dose at the wrong time: a phone
         # that's off must not get it hours later.
-        send([r.user_id], title, body, "/health", tag=f"dose-{r.treatment_id}-{r.time}", ttl=r.seconds_left)
+        send(to, title, body, "/health", tag=f"dose-{r.treatment_id}-{r.time}", ttl=r.seconds_left)
     return len(reminders)
 
 

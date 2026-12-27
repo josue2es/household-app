@@ -203,7 +203,7 @@ def _assignee_options(current: int) -> dict[int, str]:
     with get_db() as db:
         users = (
             db.query(User)
-            .filter((User.is_active.is_(True)) | (User.id == current))
+            .filter((User.is_active.is_(True) & User.has_login.is_(True)) | (User.id == current))
             .order_by(User.name)
             .all()
         )

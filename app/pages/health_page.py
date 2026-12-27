@@ -106,6 +106,10 @@ def _load(user_id: int) -> tuple[list[dict], list[dict], list[hs.DoseSlot], dict
             {
                 "id": p.user_id, "name": p.name, "color": p.avatar_color, "is_me": p.is_me,
                 "hides_all": p.hides_all, "in_my_care": p.in_my_care,
+                "managed": p.managed,
+                # Who else keeps this profile, and who else could
+                "caregivers": [_person_option(u) for u in hs.caregivers_of(db, p.user_id)] if p.managed else [],
+                "possible": [_person_option(u) for u in hs.possible_caregivers(db, p.user_id)] if p.managed else [],
                 "doses": hs.care_doses_for_day(db, user_id, p.user_id, today) if p.in_my_care else [],
                 "treatments": [_treatment_row(t, today) for t in p.treatments],
                 "ailments": [_ailment_row(a, today) for a in p.ailments],
@@ -172,6 +176,16 @@ def _build_page(user: dict, refresh):
 
         _render_history(me, refresh, editable=True)
 
+    # --- The people in your care ---
+    in_care = [p for p in others if p["in_my_care"]]
+    section_title("A quién cuidas", len(in_care) or None)
+    for person in in_care:
+        _render_person(person, refresh)
+    ui.button("Agregar a una persona", icon="person_add", on_click=lambda: _profile_dialog(None, refresh)).props(
+        "outline color=primary no-caps").classes("w-full")
+    ui.label("Para un niño o un adulto mayor que no usa la app: tú llevas sus tomas, sin contraseñas.").classes(
+        "text-xs text-muted px-1 -mt-2")
+
     # Who sees yours
     with tour_target(ui.card().classes("w-full p-3"), "health-hide"):
         with ui.row().classes("w-full items-center gap-3 no-wrap"):
@@ -197,10 +211,11 @@ def _build_page(user: dict, refresh):
 
     # --- The rest of the household ---
     tour_target(section_title("La casa"), "health-others")
-    if not others:
+    rest = [p for p in others if not p["in_my_care"]]
+    if not rest:
         empty_state("diversity_3", "Nadie más comparte su información de salud",
                     "Cuando alguien anote un tratamiento o una dolencia, aparecerá aquí.")
-    for person in others:
+    for person in rest:
         _render_person(person, refresh)
 
     # --- Your agent ---
@@ -256,6 +271,64 @@ def _caregiver_dialog(possible: list[dict], refresh):
     dialog.open()
 
 
+def _profile_dialog(person: dict | None, refresh):
+    """Add someone who doesn't use the app (person None), or change the profile of one you keep."""
+    with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
+        ui.label("Editar perfil" if person else "Agregar a una persona").classes("text-base font-semibold")
+        name = ui.input("Nombre", value=person["name"] if person else "").classes("w-full").props(
+            "outlined dense maxlength=50")
+        shared = ui.checkbox("La casa también puede ver su información",
+                             value=bool(person) and not person["hides_all"])
+        if not person:
+            ui.label("No necesita cuenta ni contraseña. Tú anotas sus tratamientos y recibes sus avisos.").classes(
+                "text-xs text-muted")
+
+        def save():
+            who = (name.value or "").strip()
+            if person:
+                _save(lambda db, uid: hs.update_person_in_care(db, person["id"], by=uid, name=who, shared=shared.value),
+                      "Perfil guardado", dialog, refresh)
+            else:
+                _save(lambda db, uid: hs.add_person_in_care(db, uid, who, shared=shared.value),
+                      f"{who} está a tu cuidado", dialog, refresh)
+
+        with ui.row().classes("w-full gap-2 mt-1"):
+            ui.button("Cancelar", on_click=dialog.close).classes("flex-1").props("outline color=subtle")
+            ui.button("Guardar", on_click=save).classes("flex-1").props("color=primary")
+        if person:
+            _profile_caregivers(person, dialog, refresh)
+            ui.button("Quitar este perfil", icon="person_remove", on_click=lambda: confirm_dialog(
+                f"¿Quitar a {person['name']}?",
+                "Nadie más verá sus registros ni recibirá sus avisos. No se borran: un administrador puede "
+                "activarlo de nuevo en Usuarios.",
+                "Quitar",
+                lambda: _save(lambda db, uid: hs.archive_person_in_care(db, person["id"], by=uid),
+                              "Perfil quitado", dialog, refresh),
+            )).props("flat dense no-caps color=negative").classes("self-start")
+    dialog.on("hide", dialog.delete)
+    dialog.open()
+
+
+def _profile_caregivers(person: dict, dialog, refresh):
+    """Who keeps this profile: any of them can add another, or remove one while someone is left."""
+    ui.separator()
+    ui.label(f"Quién cuida a {person['name']}").classes("text-sm font-medium hogar-wrap")
+    for c in person["caregivers"]:
+        with ui.row().classes("w-full items-center gap-2 no-wrap").props(f'data-profile-caregiver="{c["id"]}"'):
+            ui.label(c["name"]).classes("text-sm flex-1 min-w-0 hogar-wrap")
+            if len(person["caregivers"]) > 1:
+                ui.button(icon="close", on_click=lambda c=c: _save(
+                    lambda db, uid: hs.remove_caregiver(db, person["id"], c["id"], by=uid),
+                    f"{c['name']} ya no cuida a {person['name']}", dialog, refresh,
+                )).props("flat round dense color=subtle aria-label='Quitar cuidador'")
+    if person["possible"]:
+        names = {p["id"]: p["name"] for p in person["possible"]}
+        ui.select(names, label="Agregar a otro cuidador", on_change=lambda e: _save(
+            lambda db, uid: hs.add_caregiver(db, person["id"], e.value, by=uid),
+            f"{names[e.value]} también cuida a {person['name']}", dialog, refresh,
+        )).classes("w-full").props("outlined dense")
+
+
 def _render_person(person: dict, refresh):
     current_t = [t for t in person["treatments"] if t["state"] != hs.FINISHED]
     current_a = [a for a in person["ailments"] if a["current"]]
@@ -266,9 +339,15 @@ def _render_person(person: dict, refresh):
             ui.label(person["name"]).classes("font-semibold flex-1 min-w-0 hogar-wrap")
             if person["in_my_care"]:
                 pill("A tu cuidado", "info", icon="volunteer_activism")
+            if person["managed"]:
+                ui.button(icon="settings", on_click=lambda: _profile_dialog(person, refresh)).props(
+                    "flat round dense color=subtle aria-label='Editar perfil'")
         if not current_t and not current_a:
             ui.label("Nada actual.").classes("text-sm text-muted px-4 pb-3")
         for t in sorted(current_t, key=lambda t: hs.KINDS.index(t["kind"])):  # medical first
+            if person["managed"]:
+                _render_treatment(t, refresh, editable=True, show_kind=True, person=person)
+                continue
             on_extra = on_stock = None
             if person["in_my_care"] and t["state"] == hs.CURRENT:
                 def on_extra(t=t):
@@ -281,9 +360,17 @@ def _render_person(person: dict, refresh):
             _render_treatment(t, None, editable=False, show_kind=True, on_extra=on_extra,
                               on_stock=on_stock)
         for a in current_a:
-            _render_ailment(a, None, editable=False)
-        _render_history(person, None, editable=False)
-        if person["in_my_care"]:
+            _render_ailment(a, refresh, editable=person["managed"], person=person)
+        _render_history(person, refresh, editable=person["managed"], profile=person if person["managed"] else None)
+        if person["managed"]:
+            with ui.row().classes("w-full gap-1 px-3 py-2"):
+                for label, add in (
+                    ("Tratamiento", lambda: _treatment_dialog(None, refresh, KIND_MEDICAL, person)),
+                    ("Suplemento", lambda: _treatment_dialog(None, refresh, KIND_SUPPLEMENT, person)),
+                    ("Dolencia", lambda: _ailment_dialog(None, refresh, person)),
+                ):
+                    ui.button(label, icon="add", on_click=add).props("flat dense no-caps color=primary")
+        elif person["in_my_care"]:
             ui.button("Dejar de cuidar", icon="person_remove", on_click=lambda: confirm_dialog(
                 f"¿Dejar de cuidar a {person['name']}?",
                 "Dejas de ver sus tomas y de recibir avisos. Para volver, tiene que elegirte de nuevo.",
@@ -426,21 +513,21 @@ def _render_week(title: str, treatments: list[dict], week: dict[int, dict]):
                                 ui.label(WEEKDAY_NAMES[day.weekday()][:2]).classes("text-xs text-muted")
 
 
-def _render_history(person: dict, refresh, *, editable: bool):
-    """The finished treatments and past ailments, folded away."""
+def _render_history(person: dict, refresh, *, editable: bool, profile: dict | None = None):
+    """The finished treatments and past ailments, folded away. profile: the person, when it's one you keep."""
     finished_t = [t for t in person["treatments"] if t["state"] == hs.FINISHED][:HISTORY_LIMIT]
     past_a = [a for a in person["ailments"] if not a["current"]][:HISTORY_LIMIT]
     if not finished_t and not past_a:
         return
-    wrapper = ui.card().classes("w-full p-0 gap-0 overflow-hidden") if editable else ui.element("div").classes("w-full")
+    wrapper = ui.card().classes("w-full p-0 gap-0 overflow-hidden") if editable and not profile else ui.element("div").classes("w-full")
     with wrapper:
         with ui.expansion(f"Historial ({len(finished_t) + len(past_a)})", icon="history").classes(
             "w-full hogar-flush"
         ).props("header-class='text-muted'"):
             for t in finished_t:
-                _render_treatment(t, refresh, editable=editable, show_kind=True)
+                _render_treatment(t, refresh, editable=editable, show_kind=True, person=profile)
             for a in past_a:
-                _render_ailment(a, refresh, editable=editable)
+                _render_ailment(a, refresh, editable=editable, person=profile)
 
 
 def _dates_label(start: date | None, end: date | None, *, since: str, until: str) -> str:
@@ -461,15 +548,16 @@ def _tags(entry: dict):
 
 
 def _render_treatment(t: dict, refresh, *, editable: bool, show_kind: bool = False, on_extra=None,
-                      on_stock=None):
+                      on_stock=None, person: dict | None = None):
     """
     One treatment. show_kind: label the supplements, in lists where both kinds
     are together. on_extra: a button to note an extra dose, on_stock:
-    one to say how many are left (both for a caregiver).
+    one to say how many are left (both for a caregiver). person: whose it is,
+    when you keep their profile.
     """
     row = ui.element("div").classes("hogar-row" + (" hogar-row--tappable cursor-pointer" if editable else ""))
     if editable:
-        row.on("click", lambda: _treatment_dialog(t, refresh))
+        row.on("click", lambda: _treatment_dialog(t, refresh, person=person))
     with row:
         with ui.element("div").classes("hogar-icon-badge"):
             ui.icon(KIND_TEXTS[t["kind"]]["icon"], size="22px")
@@ -510,10 +598,10 @@ def _render_treatment(t: dict, refresh, *, editable: bool, show_kind: bool = Fal
             ui.icon("chevron_right", size="22px").classes("text-muted")
 
 
-def _render_ailment(a: dict, refresh, *, editable: bool):
+def _render_ailment(a: dict, refresh, *, editable: bool, person: dict | None = None):
     row = ui.element("div").classes("hogar-row" + (" hogar-row--tappable cursor-pointer" if editable else ""))
     if editable:
-        row.on("click", lambda: _ailment_dialog(a, refresh))
+        row.on("click", lambda: _ailment_dialog(a, refresh, person))
     with row:
         with ui.element("div").classes("hogar-icon-badge"):
             ui.icon("sick", size="22px")
@@ -590,9 +678,14 @@ def _stock_dialog(t: dict, person: dict, refresh):
     dialog.open()
 
 
-def _treatment_dialog(t: dict | None, refresh, new_kind: str = KIND_MEDICAL):
+def _treatment_dialog(t: dict | None, refresh, new_kind: str = KIND_MEDICAL, person: dict | None = None):
+    """Add (t None) or change a treatment: yours, or that of a profile you keep (person)."""
+    def owner(uid: int) -> int:
+        return person["id"] if person else uid
+
     with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
-        title = ui.label().classes("text-base font-semibold")
+        for_whom = f" de {person['name']}" if person else ""
+        title = ui.label().classes("text-base font-semibold hogar-wrap")
         kind = ui.toggle({KIND_MEDICAL: "Tratamiento médico", KIND_SUPPLEMENT: "Suplemento"},
                          value=t["kind"] if t else new_kind).props(
             "spread no-caps unelevated rounded toggle-color=primary color=surface text-color=subtle dense"
@@ -612,11 +705,12 @@ def _treatment_dialog(t: dict | None, refresh, new_kind: str = KIND_MEDICAL):
         notes = ui.textarea("Notas", value=t["notes"] if t else "").classes("w-full").props(
             "outlined dense autogrow")
         private = ui.checkbox("Solo para mí (la casa no lo ve)", value=t["private"] if t else False)
+        private.set_visibility(person is None)  # a profile's entries are shared or hidden all together
 
         def show_kind():
             """The title and the examples, for the chosen kind."""
             texts = KIND_TEXTS[kind.value]
-            title.set_text(texts["edit" if t else "new"])
+            title.set_text(texts["edit" if t else "new"] + for_whom)
             name.props["label"] = texts["name"]
             name.props["placeholder"] = texts["name_example"]
             schedule.props["placeholder"] = texts["schedule_example"]
@@ -640,10 +734,10 @@ def _treatment_dialog(t: dict | None, refresh, new_kind: str = KIND_MEDICAL):
         def save():
             noun = KIND_TEXTS[kind.value]["noun"]
             if t:
-                _save(lambda db, uid: hs.update_treatment(db, uid, t["id"], **fields()),
+                _save(lambda db, uid: hs.update_treatment(db, owner(uid), t["id"], by=uid, **fields()),
                       f"{noun} guardado", dialog, refresh)
             else:
-                _save(lambda db, uid: hs.add_treatment(db, uid, **fields()),
+                _save(lambda db, uid: hs.add_treatment(db, owner(uid), by=uid, **fields()),
                       f"{noun} agregado", dialog, refresh)
 
         with ui.row().classes("w-full gap-2 mt-1"):
@@ -654,28 +748,33 @@ def _treatment_dialog(t: dict | None, refresh, new_kind: str = KIND_MEDICAL):
             with ui.row().classes("w-full gap-2 justify-between"):
                 if t["state"] == hs.CURRENT:
                     ui.button("Anotar una toma", icon="medication", on_click=lambda: _save(
-                        lambda db, uid: hs.take_dose(db, uid, t["id"]),
+                        lambda db, uid: hs.take_dose(db, owner(uid), t["id"], by=uid),
                         "Toma anotada", dialog, refresh,
                     )).props("flat dense no-caps color=primary")
                     ui.button("Terminar hoy", icon="event_available", on_click=lambda: _save(
-                        lambda db, uid: hs.end_treatment(db, uid, t["id"]),
+                        lambda db, uid: hs.end_treatment(db, owner(uid), t["id"], by=uid),
                         f"{noun} terminado", dialog, refresh,
                     )).props("flat dense no-caps color=primary")
                 ui.button("Borrar", icon="delete", on_click=lambda: confirm_dialog(
                     f"¿Borrar este {noun.lower()}?",
-                    "Si ya no lo tomas, mejor «Terminar hoy»: así queda en tu historial.",
+                    "Si ya no se toma, mejor «Terminar hoy»: así queda en el historial.",
                     "Borrar",
-                    lambda: _save(lambda db, uid: hs.delete_treatment(db, uid, t["id"]),
+                    lambda: _save(lambda db, uid: hs.delete_treatment(db, owner(uid), t["id"], by=uid),
                                   f"{noun} borrado", dialog, refresh),
                 )).props("flat dense no-caps color=negative")
     dialog.on("hide", dialog.delete)
     dialog.open()
 
 
-def _ailment_dialog(a: dict | None, refresh):
+def _ailment_dialog(a: dict | None, refresh, person: dict | None = None):
+    """As _treatment_dialog, for an ailment."""
+    def owner(uid: int) -> int:
+        return person["id"] if person else uid
+
     with ui.dialog() as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
-        ui.label("Editar dolencia" if a else "Anotar una dolencia").classes("text-base font-semibold")
-        name = ui.input("¿Qué sientes o tienes?", value=a["name"] if a else "",
+        ui.label(("Editar dolencia" if a else "Anotar una dolencia")
+                 + (f" de {person['name']}" if person else "")).classes("text-base font-semibold hogar-wrap")
+        name = ui.input("¿Qué siente o tiene?" if person else "¿Qué sientes o tienes?", value=a["name"] if a else "",
                         placeholder="Dolor de cabeza").classes("w-full").props("outlined dense")
         started = _date_input("Desde", a["started_on"] if a else local_today())
         ended = _date_input("Hasta (vacío: todavía sigue)", a["ended_on"] if a else None)
@@ -687,6 +786,7 @@ def _ailment_dialog(a: dict | None, refresh):
         notes = ui.textarea("Notas", value=a["notes"] if a else "",
                             placeholder="Qué ayudó, qué lo provocó…").classes("w-full").props("outlined dense autogrow")
         private = ui.checkbox("Solo para mí (la casa no lo ve)", value=a["private"] if a else False)
+        private.set_visibility(person is None)
 
         def fields() -> dict:
             return {"name": name.value or "", "started_on": started.value or None,
@@ -695,10 +795,10 @@ def _ailment_dialog(a: dict | None, refresh):
 
         def save():
             if a:
-                _save(lambda db, uid: hs.update_ailment(db, uid, a["id"], **fields()),
+                _save(lambda db, uid: hs.update_ailment(db, owner(uid), a["id"], by=uid, **fields()),
                       "Dolencia guardada", dialog, refresh)
             else:
-                _save(lambda db, uid: hs.add_ailment(db, uid, **fields()),
+                _save(lambda db, uid: hs.add_ailment(db, owner(uid), by=uid, **fields()),
                       "Dolencia anotada", dialog, refresh)
 
         with ui.row().classes("w-full gap-2 mt-1"):
@@ -708,12 +808,12 @@ def _ailment_dialog(a: dict | None, refresh):
             with ui.row().classes("w-full gap-2 justify-between"):
                 if a["current"]:
                     ui.button("Ya pasó", icon="event_available", on_click=lambda: _save(
-                        lambda db, uid: hs.end_ailment(db, uid, a["id"]),
+                        lambda db, uid: hs.end_ailment(db, owner(uid), a["id"], by=uid),
                         "Dolencia terminada", dialog, refresh,
                     )).props("flat dense no-caps color=primary")
                 ui.button("Borrar", icon="delete", on_click=lambda: confirm_dialog(
-                    "¿Borrar esta dolencia?", "Se quita de tu historial.", "Borrar",
-                    lambda: _save(lambda db, uid: hs.delete_ailment(db, uid, a["id"]),
+                    "¿Borrar esta dolencia?", "Se quita del historial.", "Borrar",
+                    lambda: _save(lambda db, uid: hs.delete_ailment(db, owner(uid), a["id"], by=uid),
                                   "Dolencia borrada", dialog, refresh),
                 )).props("flat dense no-caps color=negative")
     dialog.on("hide", dialog.delete)

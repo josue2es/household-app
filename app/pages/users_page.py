@@ -36,7 +36,7 @@ def render(user: dict):
 def _build_page(refresh_fn):
     with get_db() as db:
         users = [
-            (u.id, u.name, u.role, u.avatar_color, u.is_active)
+            (u.id, u.name, u.role, u.avatar_color, u.is_active, u.has_login)
             for u in list_users(db)
         ]
 
@@ -44,11 +44,12 @@ def _build_page(refresh_fn):
         "Nuevo usuario", icon="person_add", on_click=lambda: _new_user_dialog(refresh_fn)
     ).classes("w-full").props("color=primary"), "users-add")
 
-    for user_id, name, role, color, is_active in users:
-        _render_user_card(user_id, name, role, color, is_active, refresh_fn)
+    for user_id, name, role, color, is_active, has_login in users:
+        _render_user_card(user_id, name, role, color, is_active, has_login, refresh_fn)
 
 
-def _render_user_card(user_id, name, role, color, is_active, refresh_fn):
+def _render_user_card(user_id, name, role, color, is_active, has_login, refresh_fn):
+    """has_login: False for a profile, someone who doesn't use the app (see health_service)."""
     card_cls = "w-full p-3" if is_active else "w-full p-3 bg-gray-100"
     with ui.card().classes(card_cls):
         with ui.row().classes("w-full items-center gap-3 no-wrap"):
@@ -59,7 +60,8 @@ def _render_user_card(user_id, name, role, color, is_active, refresh_fn):
                     "font-medium " + ("text-gray-800" if is_active else "text-gray-500 line-through")
                 )
                 with ui.row().classes("gap-1 items-center"):
-                    ui.label(ROLE_LABELS.get(role, role)).classes("text-xs text-gray-500")
+                    ui.label(ROLE_LABELS.get(role, role) if has_login else "A cuidado, sin cuenta").classes(
+                        "text-xs text-gray-500")
                     if not is_active:
                         ui.badge("Desactivado", color="grey-6").classes("text-xs")
 
@@ -67,12 +69,12 @@ def _render_user_card(user_id, name, role, color, is_active, refresh_fn):
                 ui.label("Desde el CLI").classes("text-xs text-gray-400")
                 return
 
-            other_roles = [r for r in MANAGED_ROLES if r != role]
+            other_roles = [r for r in MANAGED_ROLES if r != role] if has_login else []
             with tour_target(ui.button(icon="more_vert").props("flat round dense color=grey"), "users-options"):
                 with ui.menu():
                     ui.menu_item(
-                        "Cambiar contraseña",
-                        on_click=lambda: _password_dialog(user_id, name),
+                        "Cambiar contraseña" if has_login else "Darle una cuenta (crear contraseña)",
+                        on_click=lambda: _password_dialog(user_id, name, refresh_fn),
                     ).props("dense")
                     for other_role in other_roles:
                         ui.menu_item(
@@ -193,7 +195,7 @@ def _new_user_dialog(refresh_fn):
     dialog.open()
 
 
-def _password_dialog(user_id: int, name: str):
+def _password_dialog(user_id: int, name: str, refresh_fn):
     with ui.dialog() as dialog, ui.card().classes("w-80 p-5 gap-3"):
         ui.label(f"Nueva contraseña para {name}").classes("text-base font-semibold")
         password_input, repeat_input = _password_inputs()
@@ -217,6 +219,7 @@ def _password_dialog(user_id: int, name: str):
                     return
                 dialog.close()
                 show_success(f"Contraseña de {name} cambiada")
+                refresh_fn()
 
             ui.button("Guardar", on_click=confirm).classes("flex-1").props("color=primary")
 

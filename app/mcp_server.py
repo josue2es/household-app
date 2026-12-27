@@ -113,7 +113,8 @@ def _resolve_user(user_name: str) -> tuple[int, str | None]:
     Returns (user_id, None) on success or (0, error_message) on failure.
     """
     with get_db() as db:
-        user = db.query(User).filter(User.name == user_name, User.is_active.is_(True)).first()
+        user = db.query(User).filter(User.name == user_name, User.is_active.is_(True),
+                                     User.has_login.is_(True)).first()
         if not user:
             return 0, f"User '{user_name}' not found. Check the name and try again."
         return user.id, None
