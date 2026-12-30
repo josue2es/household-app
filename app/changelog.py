@@ -41,6 +41,10 @@ class Entry:
 
 
 CHANGELOG: list[Entry] = [
+    Entry(20, date(2026, 12, 30), "Salud, más ordenada",
+          "Arriba eliges «Tratamientos» o «Suplementos». Cada dolencia guarda ahora los tratamientos que tomaste "
+          "para ella: toca «Anexar tratamiento». Las que ya pasaron están aparte, para consultarlas cuando quieras.",
+          icon="medical_services", link=("Ir a Salud", "/health")),
     Entry(19, date(2026, 12, 27), "Invita con un enlace",
           "En Usuarios, «Invitar con un enlace» crea un enlace de un solo uso: la persona, por ejemplo un "
           "cuidador, elige su nombre y su contraseña y entra como Familiar.",

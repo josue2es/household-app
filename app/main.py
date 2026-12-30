@@ -148,10 +148,11 @@ def feedback():
 
 
 @ui.page("/health")
-def health():
+def health(view: str | None = None):
+    """view: which half opens first, "medical" (the default) or "supplement"."""
     user = _page_user()  # everyone: each person's own, and what the others share
     if user:
-        health_page.render(user)
+        health_page.render(user, view)
 
 
 @ui.page("/health/vitals")

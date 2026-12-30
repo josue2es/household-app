@@ -244,6 +244,11 @@ def morning_reminder(now: datetime) -> bool:
     return True
 
 
+def _health_page(kind: str) -> str:
+    """Where a dose of this kind is: Salud opens on the medical treatments."""
+    return "/health?view=supplement" if kind == KIND_SUPPLEMENT else "/health"
+
+
 def dose_reminders(now: datetime) -> int:
     """
     Remind each person of the doses due now and not taken yet (see
@@ -271,7 +276,7 @@ def dose_reminders(now: datetime) -> int:
             body = f"{r.dose + ' · ' if r.dose else ''}toma de las {r.time}. Márcala en Salud al tomarla."
         # Too late, a reminder could lead to a dose at the wrong time: a phone
         # that's off must not get it hours later.
-        send(to, title, body, "/health", tag=f"dose-{r.treatment_id}-{r.time}", ttl=r.seconds_left)
+        send(to, title, body, _health_page(r.kind), tag=f"dose-{r.treatment_id}-{r.time}", ttl=r.seconds_left)
     return len(reminders)
 
 
@@ -289,7 +294,7 @@ def missed_dose_alerts(now: datetime) -> int:
         # "Not marked" is all the app knows: it may have been taken
         what = f"toma de las {m.time}" if m.hidden else f"{m.name} · toma de las {m.time}"
         send(m.caregiver_ids, f"{m.person}: toma sin marcar", f"{what}. Revisa si ya la tomó y márcala en Salud.",
-             "/health", tag=f"missed-{m.treatment_id}-{m.time}", ttl=m.seconds_left)
+             _health_page(m.kind), tag=f"missed-{m.treatment_id}-{m.time}", ttl=m.seconds_left)
     return len(missed)
 
 
@@ -311,8 +316,8 @@ def low_stock_reminders(now: datetime) -> int:
         title = f"Se acaba tu {what}" + ("" if a.private else f": {a.name}")
         body = ("Toca para ver cuánto queda." if a.private
                 else f"{stock_label(a.stock, a.days_left)}. Al comprar más, anótalo en Salud.")
-        send([a.user_id], title, body, "/health", tag=f"stock-{a.treatment_id}")
+        send([a.user_id], title, body, _health_page(a.kind), tag=f"stock-{a.treatment_id}")
         if a.caregiver_ids:
             send(a.caregiver_ids, f"{a.person}: se acaba su {what}" + ("" if a.hidden else f" {a.name}"),
-                 body, "/health", tag=f"stock-{a.treatment_id}")
+                 body, _health_page(a.kind), tag=f"stock-{a.treatment_id}")
     return len(alerts)

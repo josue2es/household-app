@@ -90,7 +90,9 @@ mcp = MCPServer(
         "When something stops, end it (end_treatment, end_ailment) so its history is kept; "
         "delete only what was entered by mistake. A treatment's kind is \"medical\" (prescribed for "
         "an ailment) or \"supplement\" (vitamins and other daily supplements, on a nutritionist's "
-        "advice or the person's own choice): the app lists them apart. Either kind can have dose times "
+        "advice or the person's own choice): the app lists them apart. When a treatment was prescribed or "
+        "taken for an ailment, link them (treatment_ids in log_ailment and update_ailment, or ailment_ids in "
+        "add_treatment and update_treatment): the person looks up a past ailment to see what they took for it. Either kind can have dose times "
         "(\"08:00, 20:00\"): with reminders on, the app notifies the person once at each one, "
         "unless that dose is already marked taken. When the person says they took a dose, mark it with "
         "log_dose, using the time from today_doses in get_my_health; when they chose not to take "
@@ -566,9 +568,11 @@ def get_my_health(ctx: Context | None = None) -> dict:
     units_per_dose: how many each dose uses; days_left: how long the stock
     lasts (null without stock or dose times); running_out: true when it's
     time to get more.
+    ailments: the ailments it was prescribed or taken for (id, name).
     Ailment fields: id, name, started_on, ended_on (null: still going),
     current, severity (1 mild, 2 moderate, 3 strong, or null), notes,
-    private, written_by.
+    private, written_by, treatments: what was prescribed or taken for it (id,
+    name; the rest is in the treatments list).
     today_doses: today's doses, by time: treatment_id, kind, name, dose, time
     (null for an extra dose), taken, skipped (they chose not to take it),
     dose_id, taken_at (HH:MM).
@@ -618,6 +622,7 @@ def add_treatment(
     kind: str = "medical",
     stock: float | None = None,
     units_per_dose: float = 1,
+    ailment_ids: list[int] | None = None,
     ctx: Context | None = None,
 ) -> str:
     """
@@ -643,6 +648,8 @@ def add_treatment(
         stock:      How many units (tablets, ml...) they have now, to be warned before
                     they run out. Leave it out if they don't say.
         units_per_dose: How many of those units each dose uses, e.g. 2 tablets.
+        ailment_ids: The ailments it's for, by their ids from get_my_health. If the
+                    person hasn't noted the ailment, note it first with log_ailment.
     Write in the person's language (the app is in Spanish).
     """
     def change(db, person):
@@ -650,7 +657,7 @@ def add_treatment(
                              schedule=schedule, reason=reason, start_date=start_date,
                              end_date=end_date, notes=notes, private=private,
                              dose_times=dose_times, reminders=reminders, kind=kind,
-                             stock=stock, units_per_dose=units_per_dose)
+                             stock=stock, units_per_dose=units_per_dose, ailment_ids=ailment_ids)
         return f"✓ Treatment '{t.name}' added (id {t.id})."
     return _run(ctx, change)
 
@@ -671,6 +678,7 @@ def update_treatment(
     kind: str | None = None,
     stock: float | None = None,
     units_per_dose: float | None = None,
+    ailment_ids: list[int] | None = None,
     ctx: Context | None = None,
 ) -> str:
     """
@@ -678,6 +686,7 @@ def update_treatment(
     fields you give change; give a date as "" to clear it, dose_times as ""
     to remove the fixed times, stock as -1 to stop counting what's left.
     When they buy more, stock is the new total: what was left plus what they bought.
+    ailment_ids replaces the ailments it had: give them all, or [] for none.
 
     Args:
         treatment_id: The id from get_my_health.
@@ -688,7 +697,7 @@ def update_treatment(
             stock="" if stock == -1 else stock, units_per_dose=units_per_dose,
             name=name, dose=dose, schedule=schedule, reason=reason, start_date=start_date,
             end_date=end_date, notes=notes, private=private, dose_times=dose_times,
-            reminders=reminders, kind=kind))
+            reminders=reminders, kind=kind, ailment_ids=ailment_ids))
         return f"✓ Treatment '{t.name}' updated."
     return _run(ctx, change)
 
@@ -805,6 +814,7 @@ def log_ailment(
     severity: int = 0,
     notes: str = "",
     private: bool = False,
+    treatment_ids: list[int] | None = None,
     ctx: Context | None = None,
 ) -> str:
     """
@@ -817,11 +827,14 @@ def log_ailment(
         severity:   1 mild, 2 moderate, 3 strong; 0 if not said.
         notes:      Details (what helped, what triggered it...).
         private:    True: only this person sees it in the app, not the household.
+        treatment_ids: What was prescribed or taken for it, by their ids from get_my_health
+                    (add_treatment first what isn't there, also for a past ailment).
     Write in the person's language (the app is in Spanish).
     """
     def change(db, person):
         a = hs.add_ailment(db, person.user_id, source=SOURCE_AGENT, name=name, started_on=started_on,
-                           ended_on=ended_on, severity=severity, notes=notes, private=private)
+                           ended_on=ended_on, severity=severity, notes=notes, private=private,
+                           treatment_ids=treatment_ids)
         return f"✓ Ailment '{a.name}' noted (id {a.id})."
     return _run(ctx, change)
 
@@ -835,11 +848,13 @@ def update_ailment(
     severity: int | None = None,
     notes: str | None = None,
     private: bool | None = None,
+    treatment_ids: list[int] | None = None,
     ctx: Context | None = None,
 ) -> str:
     """
     Change one of this person's ailments. Only the fields you give change;
     give ended_on as "" to say it's still going, severity as 0 to clear it.
+    treatment_ids replaces the treatments it had: give them all, or [] for none.
 
     Args:
         ailment_id: The id from get_my_health.
@@ -848,7 +863,7 @@ def update_ailment(
     def change(db, person):
         a = hs.update_ailment(db, person.user_id, ailment_id, source=SOURCE_AGENT, **_changes(
             name=name, started_on=started_on, ended_on=ended_on, severity=severity, notes=notes,
-            private=private))
+            private=private, treatment_ids=treatment_ids))
         return f"✓ Ailment '{a.name}' updated."
     return _run(ctx, change)
 

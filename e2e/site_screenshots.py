@@ -219,6 +219,13 @@ def seed_family(photos: dict[str, bytes]) -> None:
         for treatment in (pressure, calcium):
             hs.take_dose(db, elena.id, treatment.id, "08:00").taken_at = local(today, 8, 4)
         hs.add_ailment(db, elena.id, name="Dolor de rodilla", severity=1, started_on=today - timedelta(days=3))
+        # A past ailment, with what the doctor prescribed for it
+        cough = hs.add_ailment(db, elena.id, name="Bronquitis", severity=2, notes="Con el jarabe durmió mejor.",
+                               started_on=today - timedelta(days=80), ended_on=today - timedelta(days=68))
+        for name, dose, schedule, days in [("Azitromicina 500 mg", "1 tableta", "Una al día", 3),
+                                           ("Ambroxol jarabe", "10 ml", "Cada 8 horas", 7)]:
+            hs.add_treatment(db, elena.id, name=name, dose=dose, schedule=schedule, ailment_ids=[cough.id],
+                             start_date=today - timedelta(days=78), end_date=today - timedelta(days=78 - days))
         antibiotic = hs.add_treatment(db, leo.id, name="Amoxicilina 250 mg", dose="5 ml", reason="Infección de garganta",
                          schedule="Cada 8 horas, por 7 días", start_date=today - timedelta(days=2),
                          end_date=today + timedelta(days=4), dose_times="06:00, 14:00, 22:00")
@@ -228,7 +235,8 @@ def seed_family(photos: dict[str, bytes]) -> None:
                                          (135, 85), (137, 84), (133, 84), (134, 83), (130, 82), (132, 83), (128, 81)]):
             vs.add_reading(db, elena.id, vs.VITAL_PRESSURE, high, low, by=ana.id,
                            at=datetime.combine(today - timedelta(days=27 - 2 * i), datetime.min.time()).replace(hour=8, minute=15))
-        hs.add_ailment(db, leo.id, name="Dolor de garganta", severity=2, started_on=today - timedelta(days=3))
+        hs.add_ailment(db, leo.id, name="Dolor de garganta", severity=2, started_on=today - timedelta(days=3),
+                       treatment_ids=[antibiotic.id])
 
 
 def start_app() -> tuple[subprocess.Popen, str]:

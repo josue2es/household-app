@@ -479,6 +479,9 @@ class Treatment(Base):
     low_stock_alerted = Column(Boolean, nullable=False, default=False)
 
     user = relationship("User")
+    # The ailments it was prescribed or taken for, newest first
+    ailments = relationship("Ailment", secondary="ailment_treatments", back_populates="treatments",
+                            order_by="Ailment.started_on.desc(), Ailment.id.desc()")
 
     def __repr__(self):
         return f"<Treatment {self.name} of user {self.user_id}>"
@@ -570,9 +573,25 @@ class Ailment(Base):
     updated_at = Column(DateTime, default=datetime.utcnow)
 
     user = relationship("User")
+    # What was prescribed or taken for it, in the order it was started
+    treatments = relationship("Treatment", secondary="ailment_treatments", back_populates="ailments",
+                              order_by="Treatment.start_date, Treatment.id")
 
     def __repr__(self):
         return f"<Ailment {self.name} of user {self.user_id}>"
+
+
+class AilmentTreatment(Base):
+    """
+    This treatment was prescribed or taken for this ailment. Many to many: an
+    ailment can need several medicines, and the same one can serve again.
+    SQLAlchemy keeps the rows, through Ailment.treatments and Treatment.ailments.
+    """
+    __tablename__ = "ailment_treatments"
+
+    ailment_id = Column(Integer, ForeignKey("ailments.id"), primary_key=True)
+    treatment_id = Column(Integer, ForeignKey("treatments.id"), primary_key=True, index=True)
+    household_id = household_column()
 
 
 # What a vital sign measures.
