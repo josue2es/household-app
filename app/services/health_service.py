@@ -27,6 +27,11 @@ them. A person with an account keeps the rules above.
 A treatment is medical (prescribed for an ailment) or a supplement
 (`kind`). Both work the same way; the Salud page lists them apart.
 
+An ailment can have the treatments prescribed or taken for it (either kind),
+so a past one still says what was taken. Both are the same person's, and can
+be linked from either side. Whoever sees one of the two sees the other's name
+only if they may see that one too (visible_links).
+
 Entries come from the app or from the person's agent (`source`), so the
 Salud page can say which ones the agent wrote.
 
@@ -49,7 +54,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models import (
     KIND_MEDICAL, KIND_SUPPLEMENT, SOURCE_AGENT, SOURCE_APP, Ailment, Caregiver, DoseLog, DoseReminder,
@@ -119,8 +124,10 @@ def household_health(db: Session, viewer_id: int) -> list[PersonHealth]:
     """
     in_care = {u.id for u in people_in_care(db, viewer_id)}
     users = db.query(User).filter(User.is_active.is_(True)).order_by(User.name).all()
-    treatments = db.query(Treatment).order_by(Treatment.start_date.desc().nullslast(), Treatment.id.desc()).all()
-    ailments = db.query(Ailment).order_by(Ailment.started_on.desc(), Ailment.id.desc()).all()
+    treatments = (db.query(Treatment).options(selectinload(Treatment.ailments))
+                  .order_by(Treatment.start_date.desc().nullslast(), Treatment.id.desc()).all())
+    ailments = (db.query(Ailment).options(selectinload(Ailment.treatments))
+                .order_by(Ailment.started_on.desc(), Ailment.id.desc()).all())
 
     people = {
         u.id: PersonHealth(u.id, u.name, u.avatar_color, u.id == viewer_id, bool(u.health_private), u.id in in_care,
@@ -140,6 +147,15 @@ def household_health(db: Session, viewer_id: int) -> list[PersonHealth]:
     me = [p for p in people.values() if p.is_me]
     others = [p for p in people.values() if not p.is_me and (p.in_my_care or p.treatments or p.ailments)]
     return me + sorted(others, key=lambda p: not p.in_my_care)  # stable: by name within each group
+
+
+def visible_links(linked: list, shown: list) -> list:
+    """
+    Of the treatments linked to an ailment (or the other way round), the ones
+    among those shown to the viewer: a private one isn't named by the other.
+    """
+    ids = {entry.id for entry in shown}
+    return [entry for entry in linked if entry.id in ids]
 
 
 def own_health(db: Session, user_id: int) -> tuple[list[Treatment], list[Ailment]]:
@@ -371,7 +387,7 @@ def _units(value, label: str) -> float | None:
 def _clean_treatment(fields: dict) -> dict:
     fields = dict(fields)
     unknown = set(fields) - {"name", "dose", "schedule", "reason", "start_date", "end_date", "notes", "private",
-                             "dose_times", "reminders", "kind", "stock", "units_per_dose"}
+                             "dose_times", "reminders", "kind", "stock", "units_per_dose", "ailment_ids"}
     if unknown:
         raise ValueError(f"Campos desconocidos: {', '.join(sorted(unknown))}")
     if "kind" in fields and fields["kind"] not in KINDS:
@@ -399,7 +415,7 @@ def _clean_treatment(fields: dict) -> dict:
 
 def _clean_ailment(fields: dict) -> dict:
     fields = dict(fields)
-    unknown = set(fields) - {"name", "started_on", "ended_on", "severity", "notes", "private"}
+    unknown = set(fields) - {"name", "started_on", "ended_on", "severity", "notes", "private", "treatment_ids"}
     if unknown:
         raise ValueError(f"Campos desconocidos: {', '.join(sorted(unknown))}")
     _text(fields, "name", AILMENT_LIMITS["name"], "qué sientes o tienes", required=True)
@@ -433,6 +449,14 @@ def _owned(db: Session, model, entry_id: int, owner_id: int):
     return entry
 
 
+def _take_links(db: Session, model, owner_id: int, fields: dict, name: str) -> dict:
+    """Take the ids to link out of the fields: {} when they weren't given, else the entries, all this person's."""
+    if name not in fields:
+        return {}
+    ids = dict.fromkeys(fields.pop(name) or [])  # each once
+    return {name.removesuffix("_ids") + "s": [_owned(db, model, entry_id, owner_id) for entry_id in ids]}
+
+
 def _check_dates(start: date | None, end: date | None, start_label: str, end_label: str) -> None:
     if start and end and end < start:
         raise ValueError(f"{end_label} no puede ser antes de {start_label.lower()}")
@@ -451,7 +475,8 @@ def add_treatment(db: Session, owner_id: int, *, source: str = SOURCE_APP, by: i
     A new treatment for this person. Fields: name (required), dose, schedule,
     reason, start_date, end_date, notes, private, dose_times, reminders, kind
     (medical by default), stock (units left; None: not counted),
-    units_per_dose (1 by default). `by`, here and below: who does it, when it's a
+    units_per_dose (1 by default), ailment_ids (the person's ailments it's
+    for; when changing one, they replace the ones it had). `by`, here and below: who does it, when it's a
     profile's caregiver. Raises ValueError with a message for the user.
     """
     _check_may_edit(db, by, owner_id)
@@ -459,6 +484,7 @@ def add_treatment(db: Session, owner_id: int, *, source: str = SOURCE_APP, by: i
     if "name" not in fields:
         raise ValueError("Escribe el nombre")
     _check_dates(fields.get("start_date"), fields.get("end_date"), "El inicio", "El fin")
+    fields.update(_take_links(db, Ailment, owner_id, fields, "ailment_ids"))
     now = datetime.utcnow()
     treatment = Treatment(user_id=owner_id, source=_source(source), created_at=now, updated_at=now,
                           **{"dose": "", "schedule": "", "reason": "", "notes": "", "private": False,
@@ -477,6 +503,7 @@ def update_treatment(db: Session, owner_id: int, treatment_id: int, *, source: s
     start = fields.get("start_date", treatment.start_date)
     end = fields.get("end_date", treatment.end_date)
     _check_dates(start, end, "El inicio", "El fin")
+    fields.update(_take_links(db, Ailment, owner_id, fields, "ailment_ids"))
     if fields.get("dose_times", treatment.dose_times) != treatment.dose_times:
         treatment.dose_times_since = datetime.utcnow()
     if "stock" in fields and fields["stock"] != treatment.stock:
@@ -518,7 +545,9 @@ def add_ailment(db: Session, owner_id: int, *, source: str = SOURCE_APP, by: int
                 **fields) -> Ailment:
     """
     Note an ailment for this person. Fields: name (required), started_on
-    (today by default), ended_on, severity (1-3), notes, private.
+    (today by default), ended_on, severity (1-3), notes, private,
+    treatment_ids (the person's treatments prescribed or taken for it; when
+    changing one, they replace the ones it had).
     """
     _check_may_edit(db, by, owner_id)
     fields = _clean_ailment(_for_caregiver(by, owner_id, fields))
@@ -526,6 +555,7 @@ def add_ailment(db: Session, owner_id: int, *, source: str = SOURCE_APP, by: int
         raise ValueError("Escribe qué sientes o tienes")
     fields["started_on"] = fields.get("started_on") or local_today()
     _check_dates(fields["started_on"], fields.get("ended_on"), "Desde", "Hasta")
+    fields.update(_take_links(db, Treatment, owner_id, fields, "treatment_ids"))
     now = datetime.utcnow()
     ailment = Ailment(user_id=owner_id, source=_source(source), created_at=now, updated_at=now,
                       **{"notes": "", "private": False, **fields})
@@ -544,6 +574,7 @@ def update_ailment(db: Session, owner_id: int, ailment_id: int, *, source: str =
         raise ValueError("Desde: falta la fecha")
     _check_dates(fields.get("started_on", ailment.started_on), fields.get("ended_on", ailment.ended_on),
                  "Desde", "Hasta")
+    fields.update(_take_links(db, Treatment, owner_id, fields, "treatment_ids"))
     for name, value in fields.items():
         setattr(ailment, name, value)
     ailment.source = _source(source)
@@ -575,6 +606,7 @@ def treatment_dict(t: Treatment, today: date | None = None) -> dict:
         "dose_times": list(t.dose_times or []), "reminders": t.reminders,
         "stock": t.stock, "units_per_dose": t.units_per_dose, "days_left": days_left(t),
         "running_out": is_low(t, today),
+        "ailments": [{"id": a.id, "name": a.name} for a in t.ailments],
         "written_by": t.source,
     }
 
@@ -586,6 +618,7 @@ def ailment_dict(a: Ailment, today: date | None = None) -> dict:
         "ended_on": a.ended_on.isoformat() if a.ended_on else None,
         "current": ailment_is_current(a, today),
         "severity": a.severity, "severity_label": SEVERITY_LABELS.get(a.severity),
+        "treatments": [{"id": t.id, "name": t.name} for t in a.treatments],
         "notes": a.notes, "private": a.private, "written_by": a.source,
     }
 
@@ -946,6 +979,7 @@ class MissedDose:
     name: str
     dose: str
     time: str
+    kind: str
     hidden: bool       # the person hides their health information: don't name the medicine
     seconds_left: int  # until ALERT_WINDOW ends: after that, it must not arrive
 
@@ -986,7 +1020,7 @@ def missed_doses(db: Session, now: datetime) -> list[MissedDose]:
                         db.flush()
                 except IntegrityError:
                     continue  # already sent
-                missed.append(MissedDose(caregiver_ids, t.user.name, t.id, t.name, t.dose, time,
+                missed.append(MissedDose(caregiver_ids, t.user.name, t.id, t.name, t.dose, time, t.kind,
                                          bool(t.user.health_private),
                                          int((since + ALERT_WINDOW - now).total_seconds())))
     return missed

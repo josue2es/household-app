@@ -247,10 +247,10 @@ HEALTH = Tour("salud", "Tu salud", "Tus tratamientos, dolencias y signos vitales
          "Aquí llevas tus tratamientos médicos, suplementos y dolencias, y ves lo que comparten los demás de la casa.",
          tap=True, tap_hint="Toca «Salud»"),
     Step("/health", "health-mine", "Lo tuyo",
-         "Anota cada medicina o suplemento con su dosis y a qué horas la tomas: la app te avisa a cada hora y "
-         "aquí marcas cada toma, o la omites. Anota también lo que sientes, y tu presión, glucosa, peso o "
-         "temperatura para ver su gráfica. Toca un tratamiento para cambiarlo, o para "
-         "marcar que ya terminó: queda en tu historial."),
+         "Arriba cambias entre tratamientos y suplementos. Anota cada uno con su dosis y sus horas: la app te "
+         "avisa, y aquí marcas cada toma, o la omites. Anota también lo que sientes y qué tomaste para eso, y tu "
+         "presión, glucosa, peso o temperatura para ver su gráfica. Toca un tratamiento para cambiarlo, o para "
+         "marcar que ya terminó: no se borra."),
     Step("/health", "health-hide", "Tú decides quién lo ve",
          "La casa ve lo tuyo, menos lo que marques «Solo para mí» al anotarlo. Activa esto para "
          "ocultarlo todo. Solo tú puedes cambiar lo tuyo. Debajo puedes elegir quién te cuida: verá "

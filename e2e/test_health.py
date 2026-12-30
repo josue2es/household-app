@@ -24,7 +24,9 @@ def test_family_members_see_their_tabs_and_only_their_tasks(open_app):
 def test_a_private_treatment_stays_private_and_shared_ones_show(open_app, base_url):
     rosa = open_app("Rosa")
     open_page(rosa, base_url + "/health")
+    rosa.get_by_role("button", name="Suplementos").click()
     expect(rosa.get_by_text("Vitamina D")).to_be_visible()  # Marta shares hers
+    rosa.get_by_role("button", name="Tratamientos").click()
 
     rosa.get_by_role("button", name="Agregar tratamiento").click()
     rosa.get_by_label("Medicina o tratamiento").fill("Metformina 850 mg")
@@ -37,7 +39,7 @@ def test_a_private_treatment_stays_private_and_shared_ones_show(open_app, base_u
 
     ana = open_app("Ana")
     open_page(ana, base_url + "/health")
-    expect(ana.get_by_text("Vitamina D")).to_be_visible()
+    expect(ana.get_by_text("Dolencias activas")).to_be_visible()
     expect(ana.get_by_text("Metformina 850 mg")).to_have_count(0)
 
     # Ending it moves it to her history
@@ -54,7 +56,6 @@ def test_what_the_agent_writes_shows_up_by_itself(open_app, base_url):
 
     marta = open_app("Marta")
     open_page(marta, base_url + "/health")
-    expect(marta.get_by_text("Vitamina D")).to_be_visible()
 
     # Marta's agent, with her own key, notes an ailment through the MCP server's tools
     script = (
@@ -125,28 +126,91 @@ def test_ticking_off_todays_doses(open_app, base_url):
     expect(rosa.locator("[data-dose$='-extra']")).to_be_visible()
 
 
-def test_supplements_are_listed_after_the_medical_treatments(open_app, base_url):
+def test_treatments_and_supplements_each_have_their_half(open_app, base_url):
     rosa = open_app("Rosa")
     open_page(rosa, base_url + "/health")
-    for button, label, name in [("Agregar suplemento", "Suplemento", "Magnesio 400 mg"),
-                                ("Agregar tratamiento", "Medicina o tratamiento", "Losartán 50 mg")]:
+    treatments, supplements = (rosa.locator(".hogar-toggle").first.get_by_role("button", name=name)
+                               for name in ("Tratamientos", "Suplementos"))
+    doses = rosa.locator("[data-dose]")
+    for half, button, label, name in [
+        (treatments, "Agregar tratamiento", "Medicina o tratamiento", "Losartán 50 mg"),
+        (supplements, "Agregar suplemento", "Suplemento", "Magnesio 400 mg"),
+    ]:
+        half.click()
         rosa.get_by_role("button", name=button).click()
         rosa.get_by_role("textbox", name=label).fill(name)
         rosa.get_by_label("Horas de las tomas").fill("0:00")
         rosa.get_by_role("button", name="Guardar").click()
-        expect(rosa.locator("[data-dose]", has_text=name)).to_be_visible()
+        expect(doses).to_have_count(1)  # only this half's
+        expect(doses).to_contain_text(name)
+    expect(rosa.get_by_text("Dolencias activas")).to_have_count(0)
 
-    medical, supplements = "Tomas de hoy: tratamiento médico", "Tomas de hoy: suplementos"
-    # Each group's title, then its doses; the medical ones first, though added last
-    order = rosa.locator(".hogar-section", has_text="Tomas de hoy").or_(rosa.locator("[data-dose]"))
-    expect(order).to_contain_text([medical, "Losartán", supplements, "Magnesio"])
+    # The switch says what's due in the half that isn't in sight, too
+    expect(treatments).to_have_text("Tratamientos (1)")
+    doses.get_by_role("button", name="Marcar como tomada").click()
+    expect(supplements).to_have_text("Suplementos")
 
-    # Moving one to the other kind: only the medical group is left
+    # Moving one to the other kind takes it to the other half
     rosa.locator(".hogar-row--tappable", has_text="Magnesio").click()
     rosa.get_by_role("button", name="Tratamiento médico").click()
     rosa.get_by_role("button", name="Guardar").click()
-    expect(rosa.get_by_text(supplements)).to_have_count(0)
-    expect(order).to_have_count(3)
+    expect(doses).to_have_count(0)
+    treatments.click()
+    expect(doses).to_have_count(2)
+    expect(rosa.get_by_text("Dolencias activas")).to_be_visible()
+
+    # A notification about a supplement opens on them
+    marta = open_app("Marta")
+    open_page(marta, base_url + "/health?view=supplement")
+    expect(marta.locator(".hogar-row--tappable", has_text="Vitamina D")).to_be_visible()
+
+
+def test_an_ailment_keeps_what_was_taken_for_it(open_app, base_url):
+    rosa = open_app("Rosa")
+    open_page(rosa, base_url + "/health")
+    rosa.get_by_role("button", name="Anotar una dolencia").click()
+    rosa.get_by_label("¿Qué sientes o tienes?").fill("Gripe")
+    rosa.get_by_label("Desde").fill("2025-02-03")
+    rosa.get_by_role("button", name="Guardar").click()
+    current, past = rosa.locator("[data-ailment=current]"), rosa.locator("[data-ailment=past]")
+    expect(current.get_by_text("Activa")).to_be_visible()
+
+    # It's over: it goes to the past ones
+    current.click()
+    rosa.get_by_label("Hasta (vacío: todavía sigue)").fill("2025-02-10")
+    rosa.get_by_role("button", name="Guardar").click()
+    expect(rosa.get_by_text("Dolencias pasadas")).to_be_visible()
+    expect(past.get_by_text("Ya pasó")).to_be_visible()
+    expect(current).to_have_count(0)
+
+    # Its medicine, noted afterwards: with no treatments yet, a new one, on the ailment's dates
+    past.get_by_role("button", name="Anexar tratamiento").click()
+    expect(rosa.locator(".q-dialog")).to_have_count(1)  # not the ailment's form too
+    expect(rosa.get_by_label("Desde")).to_have_value("2025-02-03")
+    rosa.get_by_label("Medicina o tratamiento").fill("Oseltamivir 75 mg")
+    rosa.get_by_label("Dosis").fill("1 cápsula")
+    rosa.get_by_role("button", name="Guardar").click()
+    taken = past.locator("[data-taken]")
+    expect(taken).to_contain_text("Oseltamivir 75 mg")
+    expect(taken).to_contain_text("1 cápsula · lunes 3 feb 2025 – lunes 10 feb 2025")
+    expect(rosa.get_by_text("Tratamientos terminados (1)")).to_be_visible()
+
+    # The same medicine for another ailment, chosen from the ones already noted
+    rosa.get_by_role("button", name="Anotar una dolencia").click()
+    rosa.get_by_label("¿Qué sientes o tienes?").fill("Fiebre")
+    rosa.get_by_role("button", name="Guardar").click()
+    current.get_by_role("button", name="Anexar tratamiento").click()
+    rosa.get_by_label("Tratamientos ya anotados").click()
+    rosa.get_by_role("option", name="Oseltamivir").click()
+    rosa.keyboard.press("Escape")
+    rosa.get_by_role("button", name="Guardar").click()
+    expect(current.locator("[data-taken]")).to_contain_text("Oseltamivir 75 mg")
+    expect(taken).to_have_count(1)
+
+    # The others see it with the ailment
+    ana = open_app("Ana")
+    open_page(ana, base_url + "/health")
+    expect(ana.locator("[data-ailment=current] [data-taken]")).to_contain_text("Oseltamivir 75 mg")
 
 
 # Texts cut short, or reaching past the column they are in (over a button, or off the card)
@@ -161,7 +225,7 @@ LONG_NAMES = """
 from app.database import get_db
 from app.models import User
 from app.services.agent_key_service import create_key
-from app.services.health_service import add_ailment, add_treatment
+from app.services.health_service import add_ailment, add_treatment, own_health
 words = "Amoxicilina con ácido clavulánico 875 mg / 125 mg en tabletas recubiertas"
 one_word = "Paracetamol/Clorfenamina/Fenilefrina/Dextrometorfano"
 with get_db() as db:
@@ -170,7 +234,9 @@ with get_db() as db:
         for medicine in (words, one_word):
             add_treatment(db, users[name].id, name=medicine, dose=one_word, schedule="Cada 8 horas",
                           reason=one_word, dose_times="00:00")
-        add_ailment(db, users[name].id, name="Otorrinolaringológicamente/inflamación/recurrente", severity=2,
+        medicines, _ = own_health(db, users[name].id)
+        add_ailment(db, users[name].id, treatment_ids=[t.id for t in medicines if t.kind == "medical"],
+                    name="Otorrinolaringológicamente/inflamación/recurrente", severity=2,
                     notes=one_word)
     create_key(db, users["Rosa"].id, "Asistente-de-inteligencia-artificial-del-teléfono")
     users["Marta"].name = "María Fernanda de los Ángeles Hernández-Villavicencio"

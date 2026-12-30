@@ -115,9 +115,16 @@ Code: `app/pages/shifts_page.py`, `app/services/shift_service.py`.
 
 ### Salud (Health)
 
-Each person keeps their **medical treatments** (a medicine with its dose, how often, what it's for, from and until when, and its dose times), their **supplements** (the same fields, for what they take daily on a nutritionist's advice or their own choice) and their **ailments** (what they felt, from and until when, how strong: leve, moderada, fuerte). Medical treatments and supplements are listed apart, medical treatments first; to move an entry to the other list, tap it and choose *Tratamiento médico* or *Suplemento*. Tap one to change it, end it (*Terminar hoy*, *Ya pasó*: it moves to the history) or delete it.
+Each person keeps their **medical treatments** (a medicine with its dose, how often, what it's for, from and until when, and its dose times), their **supplements** (the same fields, for what they take daily on a nutritionist's advice or their own choice) and their **ailments** (what they felt, from and until when, how strong: leve, moderada, fuerte). Like **Tareas**, the page has a switch on top, with two halves:
 
-**Doses.** A treatment or supplement can have **dose times** (*Horas de las tomas*: `08:00, 16:00, 24:00`; empty for a medicine taken as needed). Each day it's going, every dose time is listed at the top, under **Tomas de hoy: tratamiento médico** and then **Tomas de hoy: suplementos**: tap its circle when you take it, or **Omitir** when you choose not to (↶ undoes either); a dose whose time has come shows *Pendiente*. *Anotar una toma* (in the treatment) logs an extra dose. With **Recordarme a esas horas** on, a [notification](#notifications) arrives at each time the dose isn't marked yet. **Últimos 7 días** shows, for each treatment with dose times, how many doses were taken and how each day went (taken, some missed, missed, skipped); it counts from when the dose times were last set. Doses, and this summary, are only shown to their owner and their caregivers.
+- **Tratamientos**: today's doses, the last 7 days, the active medical treatments (the finished ones are folded below), then the ailments and the vital signs.
+- **Suplementos**: the same for the supplements.
+
+The number next to each one says how many doses are due and not marked yet, so nothing is missed in the half that isn't in sight. The people you care for and the rest of the household follow the switch too. To move an entry to the other half, tap it and choose *Tratamiento médico* or *Suplemento*. Tap one to change it, end it (*Terminar hoy*, *Ya pasó*) or delete it.
+
+**Ailments and what was taken for them.** The ones still going (*Activa*) are under **Dolencias activas**; the ones that are over (*Ya pasó*) are apart, under **Dolencias pasadas**. Each shows the treatments prescribed or taken for it, with their dose, how often and dates, so a past ailment still says what helped. **Anexar tratamiento** links one already noted, or adds a new one (with the ailment's dates to start from); both forms can link them too. An ailment can have several treatments and a treatment can be for several ailments; supplements can be linked as well. A private treatment isn't named in a shared ailment, nor the other way round. Entries from before this existed aren't linked: only their owner knows which was for what.
+
+**Doses.** A treatment or supplement can have **dose times** (*Horas de las tomas*: `08:00, 16:00, 24:00`; empty for a medicine taken as needed). Each day it's going, every dose time is listed at the top of its half, under **Tomas de hoy**: tap its circle when you take it, or **Omitir** when you choose not to (↶ undoes either); a dose whose time has come shows *Pendiente*. *Anotar una toma* (in the treatment) logs an extra dose. With **Recordarme a esas horas** on, a [notification](#notifications) arrives at each time the dose isn't marked yet. **Últimos 7 días** shows, for each treatment with dose times, how many doses were taken and how each day went (taken, some missed, missed, skipped); it counts from when the dose times were last set. Doses, and this summary, are only shown to their owner and their caregivers.
 
 **Running out.** With **Cuántas quedan** (tablets, ml…) and **Cuántas por toma** filled in, each dose taken lowers the count (undoing it gives it back). When less than 7 days are left at its dose times (or fewer than 5 doses, without fixed times), and that isn't enough until its end date, the treatment shows *Se acaba* and one [notification](#notifications) goes out. After buying more, change **Cuántas quedan** to the new total. Caregivers see and update the count too, and get the notification.
 
@@ -608,7 +615,7 @@ Health tools (a person's own key only, on their own information):
 
 | Tool | Purpose |
 |---|---|
-| `get_my_health` | The person's treatments and supplements (told apart by `kind`) and ailments, with their ids, and whether they hide them from the household |
+| `get_my_health` | The person's treatments and supplements (told apart by `kind`) and ailments, with their ids, which treatments were for which ailment, and whether they hide them from the household |
 | `add_treatment(name, dose, schedule, reason, start_date, end_date, notes, private)` | A new treatment or supplement (see `kind` below); dates as `YYYY-MM-DD` |
 | `update_treatment(treatment_id, …)` | Change the fields given (a date given as `""` is cleared) |
 | `end_treatment(treatment_id, end_date)` | It's over (today by default); it stays in the history |
@@ -624,7 +631,7 @@ Health tools (a person's own key only, on their own information):
 | `get_vital_signs(kind, days)` | The readings of one kind, oldest first |
 | `delete_vital_sign(reading_id)` | Remove one noted by mistake |
 
-`add_treatment` and `update_treatment` also take `kind` (`"medical"`, the default, or `"supplement"`), `dose_times` (`"08:00, 20:00"`), `reminders`, `stock` (units left; `-1` stops counting) and `units_per_dose`; `get_my_health` includes `today_doses`.
+`add_treatment` and `update_treatment` also take `kind` (`"medical"`, the default, or `"supplement"`), `dose_times` (`"08:00, 20:00"`), `reminders`, `stock` (units left; `-1` stops counting), `units_per_dose` and `ailment_ids` (the ailments it's for). `log_ailment` and `update_ailment` also take `treatment_ids` (what was taken for it). When updating, either list replaces the one there was. `get_my_health` includes `today_doses`.
 
 ### Enabling it on a VPS
 
@@ -828,6 +835,7 @@ SQLite file: `data/household.db`
 | `dose_logs` | The doses taken: day, dose time (empty for an extra dose) and when it was marked |
 | `dose_reminders` | The dose reminders already sent, so each is sent once |
 | `ailments` | What each person felt, from and until when, and how strong |
+| `ailment_treatments` | Which treatments were prescribed or taken for each ailment |
 | `vital_signs` | Each person's blood pressure, glucose, weight and temperature readings, with when they were measured and the caregiver who noted them |
 | `agent_keys` | Each person's [agent keys](#agent-keys) (only their hash) |
 
