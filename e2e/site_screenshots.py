@@ -116,7 +116,7 @@ def seed_family(photos: dict[str, bytes]) -> None:
     demo.empty_database()
     password_hash = demo.bcrypt.hashpw(demo.PASSWORD.encode(), demo.bcrypt.gensalt(rounds=4)).decode()
     today = local_today()
-    with get_db() as db:
+    with get_db(1) as db:
         users = {}
         for name, role, color in USERS:
             users[name] = User(name=name, role=role, avatar_color=color, is_active=True,

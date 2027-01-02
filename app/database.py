@@ -11,6 +11,8 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 from contextlib import contextmanager
 
+from app.household_scope import INFO_KEY, NoHousehold, current_household, household_scope
+
 # --- File location ---
 # The DB file lives in the `data/` folder at the project root, or in the
 # folder set by DATA_DIR (the tests use a temporary one).
@@ -85,21 +87,27 @@ Base = declarative_base()
 
 
 @contextmanager
-def get_db():
+def get_db(household: int | str | None = None):
     """
-    Context manager for database sessions.
+    Context manager for database sessions. Each one only sees and saves the
+    data of one household: the given one or, by default, the one in use (see
+    app/household_scope.py). Raises NoHousehold if there's none.
 
     Usage:
         with get_db() as db:
-            users = db.query(User).all()
+            users = db.query(User).all()  # only this household's
 
     Why a context manager? It guarantees the session is closed even
     if an error happens — preventing connection leaks.
     """
-    db = SessionLocal()
+    household = household if household is not None else current_household()
+    if household is None:
+        raise NoHousehold("No household: use get_db(household_id) or household_scope(household_id)")
+    db = SessionLocal(info={INFO_KEY: household})
     try:
-        yield db
-        db.commit()  # Save changes if no errors
+        with household_scope(household):
+            yield db
+            db.commit()  # Save changes if no errors
     except Exception:
         db.rollback()  # Undo changes if something went wrong
         raise

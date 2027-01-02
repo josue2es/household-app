@@ -31,7 +31,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.models import DEFAULT_HOUSEHOLD_ID, ROLE_HOUSEKEEPER, Task, TaskCheck, CheckDraw, User
+from app.household_scope import ALL_HOUSEHOLDS, household_id
+from app.models import ROLE_HOUSEKEEPER, Task, TaskCheck, CheckDraw, User
 from app.services.day_off_service import is_day_off
 from app.services.photo_service import save_photo, delete_photo
 from app.services.task_service import (
@@ -78,7 +79,7 @@ def ensure_daily_checks(day: date | None = None) -> None:
     day = day or local_today()
     try:
         with get_db() as db:
-            if db.get(CheckDraw, {"household_id": DEFAULT_HOUSEHOLD_ID, "day": day}) is not None:
+            if db.get(CheckDraw, {"household_id": household_id(), "day": day}) is not None:
                 return
             if db.query(TaskCheck.id).filter(TaskCheck.day == day).first():
                 # Drawn before check_draws existed: just record it.
@@ -167,7 +168,8 @@ def submit_photo(check_id: int, user_id: int, image_bytes: bytes) -> None:
     Save a photo for a check: the housekeeper's proof (photo checks) or the
     manager's inspection photo. Opens its own DB sessions.
 
-    Blocking (see photo_service.save_photo): call it via `run.io_bound`.
+    Blocking (see photo_service.save_photo): call it via
+    `run.io_bound(in_this_household(submit_photo), ...)`.
     """
     with get_db() as db:
         check = db.get(TaskCheck, check_id)
@@ -341,10 +343,11 @@ def delete_unrated_checks_of_task(db: Session, task_id: int) -> list[str]:
 def purge_stale_checks(today: date | None = None) -> int:
     """
     Delete the checks nobody rated within PENDING_KEEP_DAYS after their day,
-    with their photos. Returns how many were deleted. Opens its own DB session.
+    with their photos, in every household. Returns how many were deleted.
+    Opens its own DB session.
     """
     today = today or local_today()
-    with get_db() as db:
+    with get_db(ALL_HOUSEHOLDS) as db:
         stale = db.query(TaskCheck).filter(
             TaskCheck.rating.is_(None),
             TaskCheck.day < today - timedelta(days=PENDING_KEEP_DAYS),

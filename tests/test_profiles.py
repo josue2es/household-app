@@ -47,7 +47,7 @@ def test_anyone_adds_a_person_and_cares_for_them(users, role):
 def test_a_profile_is_not_an_account(users, tomas):
     assert "Tomás" not in [name for _, name, _ in auth.list_users()]
     assert tomas not in _assignee_options(-1)
-    assert ms._resolve_user("Tomás")[1] is not None
+    assert ms._resolve_user(1, "Tomás")[1] is not None
     with get_db() as db:
         with pytest.raises(ValueError):
             create_key(db, tomas, "Agente")

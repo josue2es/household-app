@@ -18,7 +18,7 @@ def shift_of_rosa(start: datetime, end: datetime | None):
     code = ("import sys; from datetime import datetime; from app.database import get_db\n"
             "from app.models import User, WorkShift; from app.services.shift_service import _utc\n"
             "start, end = (datetime.fromisoformat(a) if a else None for a in sys.argv[1:])\n"
-            "with get_db() as db:\n"
+            "with get_db(1) as db:\n"
             "    rosa = db.query(User).filter(User.name == 'Rosa').one()\n"
             "    db.add(WorkShift(user_id=rosa.id, started_at=_utc(start), ended_at=_utc(end) if end else None))")
     subprocess.run([sys.executable, "-c", code, start.isoformat(), end.isoformat() if end else ""],

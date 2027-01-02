@@ -11,7 +11,7 @@ from app.database import PHOTOS_DIR, get_db
 from app.models import TaskCheck
 PHOTOS_DIR.mkdir(exist_ok=True)
 (PHOTOS_DIR / "test.jpg").write_bytes(b"photo")
-with get_db() as db:
+with get_db(1) as db:
     for check in db.query(TaskCheck).order_by(TaskCheck.id):
         check.photo_path = "test.jpg"
         print(check.id, check.kind)

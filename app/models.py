@@ -15,6 +15,7 @@ from sqlalchemy.sql.expression import false as sa_false, true as sa_true
 import bcrypt
 
 from app.database import Base
+from app.household_scope import InHousehold, household_id as current_household_id
 
 # bcrypt only uses the first 72 bytes of a password. bcrypt 5 raises
 # ValueError for longer input instead of silently ignoring the rest.
@@ -40,20 +41,21 @@ ROLE_LABELS = {
 # ============================================================
 # HOUSEHOLDS  (each row of every other table belongs to one)
 # ============================================================
-# The household that everything belongs to for now: the app still serves a
-# single one. Migration 0009 creates it, in new databases too.
+# The first one: migration 0009 creates it, in new databases too. The MCP
+# server's shared key (MCP_API_KEY) is this one's.
 DEFAULT_HOUSEHOLD_ID = 1
 
 
 def new_invite_code() -> str:
-    """A random code that can't be guessed, to invite people to a household."""
+    """A random code that can't be guessed: whoever has it can open the household's login page."""
     return secrets.token_urlsafe(12)
 
 
 class Household(Base):
     """
-    A home. Only stored for now: nothing reads the time zone (the app uses
-    LOCAL_TZ, in task_service.py) or the invite code yet.
+    A home, with its own people and data. See app/household_scope.py for how
+    they're kept apart and app/services/household_service.py for what can be
+    done with one. Nothing reads the time zone yet: they all use LOCAL_TZ.
     """
     __tablename__ = "households"
 
@@ -69,17 +71,17 @@ class Household(Base):
 
 def household_column(**options) -> Column:
     """
-    The household_id column of a table. New rows go to household 1 unless
-    told otherwise, so the code that creates them didn't have to change yet.
+    The household_id column of a table. New rows go to the household in use
+    (an error if there's none).
     """
     return Column(Integer, ForeignKey("households.id"), nullable=False,
-                  default=DEFAULT_HOUSEHOLD_ID, **options)
+                  default=lambda: current_household_id(), **options)
 
 
 # ============================================================
 # USERS
 # ============================================================
-class User(Base):
+class User(InHousehold, Base):
     __tablename__ = "users"
     # Two households can each have an "Ana"; one household can't have two.
     __table_args__ = (Index("ix_users_household_id_name", "household_id", "name", unique=True),)
@@ -139,7 +141,7 @@ class User(Base):
 # ============================================================
 # TASKS  (the "template" — recurring rules)
 # ============================================================
-class Task(Base):
+class Task(InHousehold, Base):
     __tablename__ = "tasks"
 
     id = Column(Integer, primary_key=True)
@@ -176,7 +178,7 @@ class Task(Base):
 # ============================================================
 # TASK_LOGS  (history of completions)
 # ============================================================
-class TaskLog(Base):
+class TaskLog(InHousehold, Base):
     __tablename__ = "task_logs"
 
     id = Column(Integer, primary_key=True)
@@ -192,7 +194,7 @@ class TaskLog(Base):
 # ============================================================
 # TASK_CHECKS  (tasks drawn at random each day for a quality check)
 # ============================================================
-class TaskCheck(Base):
+class TaskCheck(InHousehold, Base):
     """
     One task picked at random to be checked on a given day.
 
@@ -242,7 +244,7 @@ class TaskCheck(Base):
         return f"<TaskCheck {self.day} {self.kind}#{self.slot} task={self.task_id}>"
 
 
-class CheckDraw(Base):
+class CheckDraw(InHousehold, Base):
     """
     A day whose checks have been drawn (see check_service.ensure_daily_checks).
 
@@ -262,7 +264,7 @@ class CheckDraw(Base):
 # ============================================================
 # DAYS OFF  (days the housekeeper doesn't work)
 # ============================================================
-class DayOff(Base):
+class DayOff(InHousehold, Base):
     """
     A day the housekeeper doesn't work: no checks are drawn, no morning
     reminder is sent, and the day doesn't count as missed in the stats.
@@ -282,7 +284,7 @@ class DayOff(Base):
 # ============================================================
 # WORK SHIFTS  (when the housekeeper arrives and leaves)
 # ============================================================
-class WorkShift(Base):
+class WorkShift(InHousehold, Base):
     """
     One stretch of work of a housekeeper, from their entry to their exit.
     See app/services/shift_service.py for the rules.
@@ -307,7 +309,7 @@ class WorkShift(Base):
 # ============================================================
 # PUSH NOTIFICATIONS
 # ============================================================
-class PushSubscription(Base):
+class PushSubscription(InHousehold, Base):
     """
     One phone (or browser) that turned notifications on, for one user.
     The endpoint is the address of that phone at its push service (Google,
@@ -329,7 +331,7 @@ class PushSubscription(Base):
         return f"<PushSubscription user={self.user_id}>"
 
 
-class AppState(Base):
+class AppState(InHousehold, Base):
     """Small values the app must remember across restarts (e.g. the last reminder sent)."""
     __tablename__ = "app_state"
 
@@ -341,7 +343,7 @@ class AppState(Base):
 # ============================================================
 # GROCERY_ITEMS  (the "library" of all known items)
 # ============================================================
-class GroceryItem(Base):
+class GroceryItem(InHousehold, Base):
     __tablename__ = "grocery_items"
     # Each household has its own catalog, with its own "Leche".
     __table_args__ = (Index("ix_grocery_items_household_id_name", "household_id", "name", unique=True),)
@@ -365,7 +367,7 @@ class GroceryItem(Base):
 # ============================================================
 # ACTIVE_SHOPPING_LIST  (current pending list)
 # ============================================================
-class ActiveShoppingItem(Base):
+class ActiveShoppingItem(InHousehold, Base):
     __tablename__ = "active_shopping_list"
 
     id = Column(Integer, primary_key=True)
@@ -385,7 +387,7 @@ class ActiveShoppingItem(Base):
 # ============================================================
 # AGENT KEYS  (each person's AI agent talks to the MCP server with its own key)
 # ============================================================
-class AgentKey(Base):
+class AgentKey(InHousehold, Base):
     """
     A personal key for the MCP server: whoever uses it acts as this user,
     with this user's role (see app/services/agent_key_service.py). Only a
@@ -409,7 +411,7 @@ class AgentKey(Base):
         return f"<AgentKey {self.hint}… of user {self.user_id}>"
 
 
-class Invite(Base):
+class Invite(InHousehold, Base):
     """
     A one-use link to create an account (see app/services/invite_service.py).
     Only a hash of its token is kept. closed_at: used or cancelled.
@@ -439,7 +441,7 @@ KIND_MEDICAL = "medical"
 KIND_SUPPLEMENT = "supplement"
 
 
-class Treatment(Base):
+class Treatment(InHousehold, Base):
     """
     A medical treatment or a supplement (`kind`) of one person: what they
     take, how much and how often.
@@ -487,7 +489,7 @@ class Treatment(Base):
         return f"<Treatment {self.name} of user {self.user_id}>"
 
 
-class DoseLog(Base):
+class DoseLog(InHousehold, Base):
     """
     One dose taken, or skipped on purpose (`skipped`). `slot` is the dose time it was for ("08:00"); None for
     an extra dose, outside the dose times (a medicine taken as needed).
@@ -516,7 +518,7 @@ class DoseLog(Base):
         return f"<DoseLog treatment={self.treatment_id} {self.day} {self.slot or 'extra'}>"
 
 
-class DoseReminder(Base):
+class DoseReminder(InHousehold, Base):
     """A dose time that was already reminded: each one is sent once (app/services/push_service.py)."""
     __tablename__ = "dose_reminders"
 
@@ -527,7 +529,7 @@ class DoseReminder(Base):
     sent_at = Column(DateTime, default=datetime.utcnow)
 
 
-class MissedDoseAlert(Base):
+class MissedDoseAlert(InHousehold, Base):
     """A dose not marked in time that the person's caregivers were told about: once each."""
     __tablename__ = "missed_dose_alerts"
 
@@ -538,7 +540,7 @@ class MissedDoseAlert(Base):
     sent_at = Column(DateTime, default=datetime.utcnow)
 
 
-class Caregiver(Base):
+class Caregiver(InHousehold, Base):
     """
     `caregiver_id` looks after `person_id`: they see the person's health
     information, mark their doses and hear about missed ones. The person
@@ -552,7 +554,7 @@ class Caregiver(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class Ailment(Base):
+class Ailment(InHousehold, Base):
     """
     Something one person felt or had (a headache, the flu, back pain), from
     started_on to ended_on (None: still going).
@@ -581,7 +583,7 @@ class Ailment(Base):
         return f"<Ailment {self.name} of user {self.user_id}>"
 
 
-class AilmentTreatment(Base):
+class AilmentTreatment(InHousehold, Base):
     """
     This treatment was prescribed or taken for this ailment. Many to many: an
     ailment can need several medicines, and the same one can serve again.
@@ -601,7 +603,7 @@ VITAL_WEIGHT = "weight"
 VITAL_TEMPERATURE = "temperature"
 
 
-class VitalSign(Base):
+class VitalSign(InHousehold, Base):
     """
     One measurement of one person: blood pressure, glucose, weight or
     temperature (`kind`). See app/services/vitals_service.py.

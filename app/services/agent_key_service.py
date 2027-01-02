@@ -55,6 +55,7 @@ def user_for_key(db: Session, key: str | None, *, touch: bool = True) -> User | 
     """
     The active person this key belongs to, or None (unknown, revoked, or the
     person was deactivated). With `touch`, remembers when it was last used.
+    The key says whose household it is, so give it a get_db(ALL_HOUSEHOLDS).
     """
     if not key or not key.startswith(KEY_PREFIX):
         return None

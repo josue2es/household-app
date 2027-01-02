@@ -9,10 +9,12 @@ from datetime import timezone
 from nicegui import ui
 
 from app.database import get_db
+from app.household_scope import household_id
 from app.models import ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_LABELS
 from app.ui_helpers import (
     confirm_dialog, format_day, mobile_layout, require_role, show_error, show_success, tour_target,
 )
+from app.services.household_service import get_household, list_households
 from app.services.invite_service import cancel_invite, create_invite, pending_invites
 from app.services.task_service import LOCAL_TZ
 from app.services.user_service import (
@@ -53,6 +55,9 @@ def _build_page(refresh_fn):
     ).classes("w-full").props("color=primary"), "users-add")
     ui.button("Invitar con un enlace", icon="link", on_click=lambda: _invite_dialog(refresh_fn)).classes(
         "w-full").props("outline color=primary")
+    if len(list_households()) > 1:
+        ui.button("Enlace de la casa", icon="home", on_click=_household_link_dialog).classes("w-full").props(
+            "outline color=primary")
     for invite_id, label, expires in invites:
         with ui.card().classes("w-full p-3").props("data-invite"):
             with ui.row().classes("w-full items-center gap-3 no-wrap"):
@@ -223,12 +228,32 @@ def _invite_dialog(refresh_fn):
 
 def _show_link(link: str, dialog):
     ui.label("Envíaselo solo a esa persona. No se vuelve a mostrar.").classes("text-sm font-medium")
-    ui.label(link).classes("w-full p-3 rounded-lg bg-gray-100 font-mono text-xs break-all").props("data-invite-link")
+    _copyable(link, "data-invite-link")
+    ui.label("Sirve una sola vez y vence en 3 días. Puedes anularlo en esta página.").classes("text-xs text-muted")
+    ui.button("Listo", on_click=dialog.close).classes("w-full").props("color=primary")
+
+
+async def _household_link_dialog():
+    """The household's own login page, for the phones that haven't opened it yet (see login_page)."""
+    if require_role(ROLE_ADMIN) is None:
+        return
+    origin = await ui.run_javascript("window.location.origin", timeout=5)
+    household = get_household(household_id())
+    link = origin + household.login_path
+    with ui.dialog(value=True) as dialog, ui.card().classes("w-full max-w-sm p-5 gap-3"):
+        ui.label(f"Enlace de {household.name}").classes("text-base font-semibold hogar-wrap")
+        ui.label("En un teléfono nuevo, cada persona de la casa lo abre una vez para encontrar su nombre y "
+                 "entrar con su contraseña.").classes("text-sm")
+        _copyable(link, "data-household-link")
+        ui.button("Listo", on_click=dialog.close).classes("w-full").props("color=primary")
+    dialog.on("hide", dialog.delete)
+
+
+def _copyable(link: str, mark: str):
+    ui.label(link).classes("w-full p-3 rounded-lg bg-gray-100 font-mono text-xs break-all").props(mark)
     ui.button("Copiar", icon="content_copy", on_click=lambda: (
         ui.clipboard.write(link), ui.notify("Enlace copiado", type="positive", position="top")
     )).props("flat no-caps color=primary").classes("self-start -ml-2")
-    ui.label("Sirve una sola vez y vence en 3 días. Puedes anularlo en esta página.").classes("text-xs text-muted")
-    ui.button("Listo", on_click=dialog.close).classes("w-full").props("color=primary")
 
 
 def _new_user_dialog(refresh_fn):

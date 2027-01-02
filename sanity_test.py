@@ -12,7 +12,7 @@ from app.services.grocery_service import search_suggestions
 
 
 def main():
-    with get_db() as db:
+    with get_db(1) as db:
         print("=== USERS ===")
         for u in db.query(User).all():
             ok = u.check_password("alice123") if u.name == "Alice" else False

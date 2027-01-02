@@ -18,11 +18,14 @@ from typing import Callable, TypeVar
 from sqlalchemy import func
 
 from app.database import get_db
+from app.household_scope import household_id, use_household
 from app.models import (
-    ActiveShoppingItem, AgentKey, Ailment, AilmentTreatment, BCRYPT_MAX_PASSWORD_BYTES, Caregiver, DoseLog, DoseReminder,
+    ActiveShoppingItem, AgentKey, Ailment, AilmentTreatment, BCRYPT_MAX_PASSWORD_BYTES, Caregiver, DEFAULT_HOUSEHOLD_ID,
+    DoseLog, DoseReminder,
     GroceryItem, Invite, MissedDoseAlert,
     PushSubscription, ROLE_LABELS, ROLES, Task, Treatment, User, VitalSign, WorkShift,
 )
+from app.services import household_service as hh
 from app.services.agent_key_service import create_key, list_keys, revoke_key
 from app.services.check_service import delete_unrated_checks_of_task
 from app.services.grocery_service import CATEGORIES
@@ -84,14 +87,14 @@ def _run_menu(
     *,
     exit_label: str = "Back to main menu",
     exit_message: str | None = None,
-    banner: str | None = None,
+    banner: Callable[[], str] | None = None,
 ) -> None:
     """Generic numbered menu loop shared by the main menu and every submenu."""
     actions = {key: (fn, should_pause) for key, _, fn, should_pause in options}
     while True:
         print_header(title)
-        if banner:
-            print(f"  {banner}")
+        if banner and banner():
+            print(f"  {banner()}")
         print()
         for key, label, _, _ in options:
             print(f"  {key}. {label}")
@@ -223,7 +226,11 @@ def _print_table(
 
 def main_menu() -> None:
     """Top-level menu loop. Returns when the user picks 0."""
-    banner = "[Update mode: CSV imports will overwrite existing items]" if UPDATE_MODE else None
+    update_note = "[Update mode: CSV imports will overwrite existing items]" if UPDATE_MODE else ""
+
+    def banner() -> str:
+        return "\n  ".join(line for line in (_household_line(), update_note) if line)
+
     _run_menu(
         "Household Admin",
         [
@@ -234,6 +241,7 @@ def main_menu() -> None:
             ("5", "Import tasks from CSV", import_tasks, True),
             ("6", "Export current data to CSV", export_data, True),
             ("7", "Manage agent keys (MCP)", agent_keys_menu, False),
+            ("8", "Households (families)", households_menu, False),
         ],
         exit_label="Exit",
         exit_message="\nGoodbye!",
@@ -277,6 +285,107 @@ def agent_keys_menu() -> None:
         ("2", "Create a key for a user", create_agent_key, True),
         ("3", "Revoke a key", revoke_agent_key, True),
     ])
+
+
+def households_menu() -> None:
+    """The families on this server. Everything else in this tool works on one of them at a time."""
+    _run_menu("Households", [
+        ("1", "List households and their login links", list_all_households, True),
+        ("2", "Work with another household", switch_household, True),
+        ("3", "Add a household", add_household, True),
+        ("4", "Rename a household", edit_household, True),
+        ("5", "Delete a household", remove_household, True),
+    ], banner=_household_line)
+
+
+# ============================================================
+# Households
+# ============================================================
+def _household_line() -> str:
+    """Which household this tool is working with; nothing if there's only one."""
+    households = hh.list_households()
+    if len(households) == 1:
+        return ""
+    current = next(h for h in households if h.id == household_id())
+    return f"[Household {current.id}: {current.name}]"
+
+
+def list_all_households() -> None:
+    _print_table([("ID", 4, "<"), ("Name", 28, "<"), ("Login link", 0, "<")],
+                 [(h.id, h.name, h.login_path) for h in hh.list_households()], "No households", "household(s)")
+    print("\n  Put the app's address before the link: https://hogar.example.com/casa/...")
+    print("  With a single household nobody needs it: /login goes straight to it.")
+
+
+def _pick_household(message: str) -> hh.HouseholdInfo | None:
+    return _pick_from_list(hh.list_households(), lambda idx, h: f"  {idx}. {h.name}", message, cancel_option=True)
+
+
+def switch_household() -> None:
+    household = _pick_household("Work with which household?")
+    if household is not None:
+        use_household(household.id)
+        print(f"\n✓ Everything in this tool is now about '{household.name}'.")
+
+
+def add_household() -> None:
+    """A new family with its first admin."""
+    print()
+    name = prompt("Name of the household (e.g. 'Familia Pérez')")
+    if not name:
+        print("Cancelled (empty name).")
+        return
+    admin_name = prompt("Name of its first admin")
+    if not admin_name:
+        print("Cancelled (empty name).")
+        return
+    password = pick_password()
+    if password is None:
+        return
+    first = len(hh.list_households()) == 1
+    try:
+        household = hh.create_household(name, admin_name, password)
+    except ValueError as e:
+        print(f"\n✗ {e}")
+        return
+    print(f"\n✓ '{household.name}' created, with {admin_name} as its admin. Its login link, after the app's address:\n")
+    print(f"    {household.login_path}\n")
+    print("  Each phone opens it once. To add its people, catalog or tasks here: 'Work with another household'.")
+    if first:
+        print("\n  The login page no longer shows everybody's names. Phones that are logged in aren't affected;")
+        print("  the others need their own household's link (option 1, or the Usuarios page).")
+
+
+def edit_household() -> None:
+    household = _pick_household("Rename which household?")
+    if household is None:
+        return
+    name = prompt(f"New name [{household.name}]")
+    if name:
+        try:
+            hh.rename_household(household.id, name)
+        except ValueError as e:
+            print(f"\n✗ {e}")
+            return
+        print("\n✓ Household renamed.")
+
+
+def remove_household() -> None:
+    household = _pick_household("Delete which household?")
+    if household is None:
+        return
+    if household.id == DEFAULT_HOUSEHOLD_ID:
+        print("\nThe first household can't be deleted.")
+        return
+    print(f"\n⚠ This will permanently delete '{household.name}' with everything it has: people, tasks,")
+    print("  photos, shopping list and health information. Backups made before still have it.")
+    if prompt(f"Type the name '{household.name}' to confirm") != household.name:
+        print("Cancelled.")
+        return
+    hh.delete_household(household.id)
+    if household_id() == household.id:
+        use_household(DEFAULT_HOUSEHOLD_ID)
+    print(f"\n✓ '{household.name}' deleted.")
 
 
 # ============================================================
@@ -1078,6 +1187,7 @@ def export_data() -> None:
 # ============================================================
 
 if __name__ == "__main__":
+    use_household(DEFAULT_HOUSEHOLD_ID)  # until they pick another one
     try:
         main_menu()
     except KeyboardInterrupt:

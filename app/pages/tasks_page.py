@@ -3,6 +3,7 @@ from datetime import timedelta
 from nicegui import ui, run
 
 from app.database import get_db
+from app.household_scope import in_this_household
 from app.live import LiveView
 from app.services.push_service import notify_new_photo
 from app.services.day_off_service import days_off_between, is_day_off
@@ -385,7 +386,7 @@ def _render_photo_check_card(check: dict, refresh):
                 current = require_role()
                 if current is None:
                     return
-                await run.io_bound(submit_photo, check_id, current["id"], image_bytes)
+                await run.io_bound(in_this_household(submit_photo), check_id, current["id"], image_bytes)
                 ui.notify("¡Foto guardada y tarea completada!", type="positive", position="top")
                 refresh()
                 notify_new_photo(task_name, current["name"])  # the manager's phone

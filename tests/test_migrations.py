@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from app import database
 from app.database import Base, engine, get_db, init_db
 from app.migrations import alembic_config
+from app.household_scope import ALL_HOUSEHOLDS
 from app.models import AppState, CheckDraw, DayOff, DoseLog, GroceryItem, Household, Treatment, User
 
 HEAD = ScriptDirectory.from_config(alembic_config()).get_current_head()
@@ -288,11 +289,11 @@ SAME_IN_ANOTHER_HOUSEHOLD = [
 
 @pytest.mark.parametrize("make", SAME_IN_ANOTHER_HOUSEHOLD)
 def test_unique_within_a_household_only(make):
-    with get_db() as db:
+    with get_db(ALL_HOUSEHOLDS) as db:
         other = Household(name="Otra casa", timezone="America/Bogota")
         db.add(other)
         db.flush()
-        db.add_all([make(), make(household_id=other.id)])  # the first one goes to household 1
+        db.add_all([make(household_id=1), make(household_id=other.id)])
     with pytest.raises(IntegrityError):
         with get_db() as db:
             db.add(make())

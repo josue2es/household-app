@@ -196,7 +196,7 @@ def possible_caregivers(db: Session, person_id: int) -> list[User]:
         return []
     already = {u.id for u in caregivers_of(db, person_id)}
     users = (db.query(User).filter(User.is_active.is_(True), User.has_login.is_(True),
-                                   User.household_id == person.household_id, User.id != person_id).order_by(User.name))
+                                   User.id != person_id).order_by(User.name))
     return [u for u in users if u.id not in already]
 
 
@@ -220,7 +220,7 @@ def add_person_in_care(db: Session, caregiver_id: int, name: str, *, shared: boo
     caregiver = db.get(User, caregiver_id)
     if caregiver is None or not caregiver.is_active:
         raise ValueError("Usuario no encontrado")
-    person = create_profile(db, name, caregiver.household_id)
+    person = create_profile(db, name)
     person.health_private = not shared
     add_caregiver(db, person.id, caregiver_id)
     return person
@@ -250,11 +250,10 @@ def add_caregiver(db: Session, person_id: int, caregiver_id: int, *, by: int | N
     if person_id == caregiver_id:
         raise ValueError("Elige a otra persona")
     person, caregiver = db.get(User, person_id), db.get(User, caregiver_id)
-    if (person is None or caregiver is None or not caregiver.is_active or not caregiver.has_login
-            or caregiver.household_id != person.household_id):
+    if (person is None or caregiver is None or not caregiver.is_active or not caregiver.has_login):
         raise ValueError("Usuario no encontrado")
     if db.get(Caregiver, {"person_id": person_id, "caregiver_id": caregiver_id}) is None:
-        db.add(Caregiver(person_id=person_id, caregiver_id=caregiver_id, household_id=person.household_id))
+        db.add(Caregiver(person_id=person_id, caregiver_id=caregiver_id))
         db.flush()
 
 

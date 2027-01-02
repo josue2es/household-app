@@ -9,11 +9,12 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
-from app.models import DEFAULT_HOUSEHOLD_ID, DayOff
+from app.household_scope import household_id
+from app.models import DayOff
 
 
 def is_day_off(db: Session, day: date) -> bool:
-    return db.get(DayOff, {"household_id": DEFAULT_HOUSEHOLD_ID, "day": day}) is not None
+    return db.get(DayOff, {"household_id": household_id(), "day": day}) is not None
 
 
 def days_off_between(db: Session, start: date, end: date) -> set[date]:

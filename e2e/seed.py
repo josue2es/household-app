@@ -23,6 +23,7 @@ import bcrypt  # noqa: E402
 
 from app import changelog, database  # noqa: E402
 from app.database import Base, get_db, init_db  # noqa: E402
+from app.household_scope import ALL_HOUSEHOLDS  # noqa: E402
 from app.models import (  # noqa: E402
     ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, CheckDraw, GroceryItem, Task, TaskCheck,
     User,
@@ -60,10 +61,10 @@ TODAYS_CHECKS = [(KIND_PHOTO, "Sacar la basura"), (KIND_PHOTO, "Regar plantas"),
 
 def empty_database():
     init_db()
-    with get_db() as db:
+    with get_db(ALL_HOUSEHOLDS) as db:
         for table in reversed(Base.metadata.sorted_tables):
-            if table.name != "households":  # household 1 comes with every database (migration 0009)
-                db.execute(table.delete())
+            # household 1 comes with every database (migration 0009)
+            db.execute(table.delete() if table.name != "households" else table.delete().where(table.c.id != 1))
     shutil.rmtree(database.PHOTOS_DIR, ignore_errors=True)
 
 
@@ -71,7 +72,7 @@ def seed():
     empty_database()
     password_hash = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(rounds=4)).decode()
     today = local_today()
-    with get_db() as db:
+    with get_db(1) as db:
         users = {}
         for name, role, color in USERS:
             users[name] = User(name=name, role=role, avatar_color=color, is_active=True,

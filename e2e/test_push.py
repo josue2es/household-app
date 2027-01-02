@@ -140,6 +140,6 @@ def test_logging_out_stops_this_phones_notifications(open_app, push_service):
 
 def endpoints() -> list[str]:
     code = ("from app.database import get_db; from app.models import PushSubscription\n"
-            "with get_db() as db: print(*[s.endpoint for s in db.query(PushSubscription)])")
+            "with get_db(1) as db: print(*[s.endpoint for s in db.query(PushSubscription)])")
     return subprocess.run([sys.executable, "-c", code], env=ENV, check=True, cwd=ROOT,
                           capture_output=True, text=True).stdout.split()

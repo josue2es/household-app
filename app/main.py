@@ -21,6 +21,7 @@ from app.services import push_service
 from app.services.task_service import LOCAL_TZ
 from app.models import ROLE_ADMIN, ROLE_MANAGER, ROLE_HOUSEKEEPER, TaskCheck
 from app.services.check_service import KIND_PHOTO, purge_stale_checks
+from app.services.household_service import find_by_code, for_each_household
 from app.services.photo_service import photo_file
 from app.pages import (
     login_page, tasks_page, add_task_page, groceries_page,
@@ -70,9 +71,18 @@ def login():
     login_page.render()
 
 
+@ui.page("/casa/{code}")
+def household_login(code: str):
+    """A household's own login page: the phone remembers which one it is (see login_page)."""
+    household = find_by_code(code)
+    if household and auth.current_user() is None:
+        auth.remember_household(household.code)
+    ui.navigate.to("/")
+
+
 @ui.page("/invite/{token}")
 def invite(token: str):
-    """Create your own account with a link an admin sent: the only page besides /login open to anyone."""
+    """Create your own account with a link an admin sent: like the login pages, open to anyone."""
     invite_page.render(token)
 
 
@@ -232,49 +242,16 @@ nicegui_app.timer(3600, lambda: run.io_bound(purge_stale_checks))
 nicegui_app.timer(3600, lambda: run.io_bound(nightly_backup))
 
 
-def morning_reminder() -> None:
-    """The housekeepers' morning notification (see app/services/push_service.py)."""
-    try:
-        push_service.morning_reminder(datetime.now(LOCAL_TZ))
-    except Exception:
-        logging.getLogger("household.push").exception("Morning reminder failed")
+def household_job(seconds: float, job) -> None:
+    """Run `job(local time)` every so often, once per household (see for_each_household)."""
+    nicegui_app.timer(seconds, lambda: run.io_bound(for_each_household, job, datetime.now(LOCAL_TZ)))
 
 
-# Checked every 5 minutes; it goes out once a day after PUSH_REMINDER_HOUR.
-nicegui_app.timer(300, lambda: run.io_bound(morning_reminder))
-
-
-def dose_reminders() -> None:
-    """Remind each person of their medicine at each dose time (see push_service.dose_reminders)."""
-    try:
-        push_service.dose_reminders(datetime.now(LOCAL_TZ))
-    except Exception:
-        logging.getLogger("household.push").exception("Dose reminders failed")
-
-
-nicegui_app.timer(60, lambda: run.io_bound(dose_reminders))
-
-
-def missed_dose_alerts() -> None:
-    """Tell caregivers about doses not marked in time (see push_service.missed_dose_alerts)."""
-    try:
-        push_service.missed_dose_alerts(datetime.now(LOCAL_TZ))
-    except Exception:
-        logging.getLogger("household.push").exception("Missed dose alerts failed")
-
-
-nicegui_app.timer(60, lambda: run.io_bound(missed_dose_alerts))
-
-
-def low_stock_reminders() -> None:
-    """Tell each person which medicines are running out (see push_service.low_stock_reminders)."""
-    try:
-        push_service.low_stock_reminders(datetime.now(LOCAL_TZ))
-    except Exception:
-        logging.getLogger("household.push").exception("Low stock reminders failed")
-
-
-nicegui_app.timer(300, lambda: run.io_bound(low_stock_reminders))
+# All in app/services/push_service.py
+household_job(300, push_service.morning_reminder)    # the housekeepers', once a day after PUSH_REMINDER_HOUR
+household_job(60, push_service.dose_reminders)       # each person's medicine, at each dose time
+household_job(60, push_service.missed_dose_alerts)   # to the caregivers, about doses not marked in time
+household_job(300, push_service.low_stock_reminders)  # which medicines are running out
 
 # `storage_secret` is required for app.storage.user. In production set via env var.
 STORAGE_SECRET = os.environ.get("STORAGE_SECRET", "dev-secret-change-me")
