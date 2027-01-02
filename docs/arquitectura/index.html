@@ -80,7 +80,8 @@ footer.band{color:var(--soft);font-size:14px}
 <div class="in">
 <h1>Una app, una base de datos, cada fila con su casa</h1>
 <p>Para que otras casas se registren, la recomendación es <strong>no</strong> crear un Docker por usuario ni por casa. Lo mejor es que la app que ya tienes sirva a todas: una tabla nueva de <strong>casas</strong>, y cada tarea, compra, persona y dato de salud marcado con la casa a la que pertenece.</p>
-<p>Hoy la app da por hecho en más de diez lugares que existe una sola casa. Este documento muestra cómo está armada, compara las tres opciones y propone los pasos en orden.</p>
+<p><strong>Actualización, enero de 2027:</strong> la opción C ya está construida: un servidor atiende a varias casas. En el plan se indica qué falta. El resto describe la app como era antes.</p>
+<p>La app daba por hecho en más de diez lugares que existe una sola casa. Este documento muestra cómo está armada, compara las tres opciones y propone los pasos en orden.</p>
 <nav class="scroll" aria-label="Secciones">
 <a href="#hoy">Cómo está hoy</a>
 <a href="#supuestos">Qué asume una sola casa</a>
@@ -279,10 +280,10 @@ footer.band{color:var(--soft);font-size:14px}
 <p class="lead">Cada paso deja la app funcionando y con pruebas. Ninguno bloquea cerrar la 1.0.</p>
 <ol class="steps">
 <li class="done"><h3>Cerrar la 1.0 como está</h3><p>Una sola casa, tal como la usan hoy. Todo lo de abajo se construye encima.</p></li>
-<li><h3>La casa entra al modelo</h3><p>Tabla <code>households</code> (nombre, zona horaria, código de invitación) y <code>household_id</code> en cada tabla. Una migración pone todo lo que existe en la casa 1, así tu casa sigue igual. Los nombres de persona y de producto pasan a ser únicos dentro de cada casa.</p></li>
-<li><h3>Un solo lugar que filtra por casa</h3><p>La sesión (o la clave MCP) dice de qué casa es quien pregunta, y todas las consultas pasan por ahí en vez de filtrar a mano en cada página. Pruebas que, en cada pantalla y cada herramienta MCP, intenten leer otra casa, empezando por Salud.</p></li>
-<li><h3>Registro e invitaciones</h3><p>Crear una casa con su primer administrador (correo y contraseña). Invitar a los demás con un enlace. Entrar con correo: la pantalla de entrada deja de mostrar a todas las personas. Recuperar la contraseña por correo, lo que requiere un servicio de envío de correo.</p></li>
-<li><h3>Trabajos de fondo por casa</h3><p>Los recordatorios de tomas, el aviso de la mañana y el sorteo de fotos recorren las casas, cada una con su hora local. Exportar y borrar una casa entera. La clave MCP de la casa vive en la base, no en <code>.env</code>.</p></li>
+<li><h3>La casa entra al modelo</h3><p>Tabla <code>households</code> (nombre, zona horaria, código de invitación) y <code>household_id</code> en cada tabla. Una migración pone todo lo que existe en la casa 1, así tu casa sigue igual. Los nombres de persona y de producto pasan a ser únicos dentro de cada casa. <strong>Hecho.</strong></p></li>
+<li><h3>Un solo lugar que filtra por casa</h3><p>La sesión (o la clave MCP) dice de qué casa es quien pregunta, y todas las consultas pasan por ahí en vez de filtrar a mano en cada página. Pruebas que, en cada pantalla y cada herramienta MCP, intenten leer otra casa, empezando por Salud. <strong>Hecho</strong> (<code>app/household_scope.py</code>).</p></li>
+<li><h3>Registro e invitaciones</h3><p>Crear una casa con su primer administrador (correo y contraseña). Invitar a los demás con un enlace. Entrar con correo: la pantalla de entrada deja de mostrar a todas las personas. Recuperar la contraseña por correo, lo que requiere un servicio de envío de correo. <strong>En parte:</strong> las casas se crean desde el CLI de administración, cada una con su enlace de entrada, así que nadie ve los nombres de otra. Falta el registro abierto y el correo.</p></li>
+<li><h3>Trabajos de fondo por casa</h3><p>Los recordatorios de tomas, el aviso de la mañana y el sorteo de fotos recorren las casas, cada una con su hora local. Exportar y borrar una casa entera. La clave MCP de la casa vive en la base, no en <code>.env</code>. <strong>En parte:</strong> los avisos recorren las casas y se puede borrar una entera. Falta la hora local de cada casa; las claves de agente de las demás casas son las personales.</p></li>
 <li><h3>Cuando crezca</h3><p>PostgreSQL en vez de SQLite: SQLite deja escribir a un solo proceso a la vez, y el aviso de cambios de las páginas lee un contador del archivo de SQLite. Fotos en un almacenamiento de objetos en vez del disco. Un límite de revisiones con Gemini por casa. Un servidor más grande llega lejos; para varios procesos de NiceGUI hace falta que cada teléfono vuelva siempre al mismo proceso (sesiones fijas).</p></li>
 </ol>
 </div>

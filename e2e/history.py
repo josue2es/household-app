@@ -19,7 +19,7 @@ def noon(day):
 
 
 today = datetime.now(LOCAL_TZ).date()
-with get_db() as db:
+with get_db(1) as db:
     rosa = db.query(User).filter_by(name="Rosa").one()
     marta = db.query(User).filter_by(name="Marta").one()
     daily = db.query(Task).filter(Task.frequency_type == "daily").all()

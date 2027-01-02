@@ -10,8 +10,9 @@ Who is calling:
   person, with that person's role: it can only do what they can do in the
   app, and only it can read and write their health information.
 - With the household's shared key (MCP_API_KEY), or locally without a key,
-  it's the household's agent, as before: tasks and groceries, but no
+  it's the first household's agent, as before: tasks and groceries, but no
   health information.
+Either way it only reaches the data of one household (app/household_scope.py).
 In SSE mode the key comes in each request's Authorization header; in stdio
 mode, from the MCP_USER_KEY environment variable.
 
@@ -37,7 +38,8 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from app.database import get_db
-from app.models import ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_MANAGER, SOURCE_AGENT, User, Task, TaskCheck
+from app.household_scope import ALL_HOUSEHOLDS
+from app.models import DEFAULT_HOUSEHOLD_ID, ROLE_ADMIN, ROLE_HOUSEKEEPER, ROLE_MANAGER, SOURCE_AGENT, User, Task, TaskCheck
 from app.services import health_service as hs
 from app.services import shift_service as shifts
 from app.services import vitals_service as vs
@@ -117,12 +119,12 @@ mcp = MCPServer(
 # Internal helpers (not tools — never called by the AI directly)
 # ============================================================
 
-def _resolve_user(user_name: str) -> tuple[int, str | None]:
+def _resolve_user(household: int, user_name: str) -> tuple[int, str | None]:
     """
-    Look up a user by name.
+    Look up a user of this household by name.
     Returns (user_id, None) on success or (0, error_message) on failure.
     """
-    with get_db() as db:
+    with get_db(household) as db:
         user = db.query(User).filter(User.name == user_name, User.is_active.is_(True),
                                      User.has_login.is_(True)).first()
         if not user:
@@ -132,10 +134,15 @@ def _resolve_user(user_name: str) -> tuple[int, str | None]:
 
 @dataclass(frozen=True)
 class Caller:
-    """Who is calling: a person (their own agent key), or the household's agent (user_id None)."""
+    """
+    Who is calling: a person (their own agent key), or the household's agent (user_id None).
+    Each tool opens the database with get_db(caller.household_id): only that
+    household's data.
+    """
     user_id: int | None = None
     name: str | None = None
     role: str | None = None
+    household_id: int = DEFAULT_HOUSEHOLD_ID
 
     @property
     def is_person(self) -> bool:
@@ -145,6 +152,8 @@ class Caller:
         return {"id": self.user_id, "name": self.name, "role": self.role}
 
 
+# The shared key (MCP_API_KEY), or no key at all, is the first household's. The
+# others' agents use personal keys.
 HOUSEHOLD = Caller()
 
 NEEDS_PERSONAL_KEY = (
@@ -183,12 +192,12 @@ def _caller(ctx: Context | None) -> Caller:
     key = _bearer(ctx)
     if key is None or _is_shared_key(key):
         return HOUSEHOLD
-    with get_db() as db:
+    with get_db(ALL_HOUSEHOLDS) as db:
         user = user_for_key(db, key)
         if user is None:
             raise ToolError("This agent key doesn't work: it was revoked, it's mistyped, or its "
                             "person was deactivated. Make a new one in the app (Salud → Conectar tu agente).")
-        return Caller(user.id, user.name, user.role)
+        return Caller(user.id, user.name, user.role, user.household_id)
 
 
 def _acting_user(caller: Caller, user_name: str) -> tuple[int, str, str | None]:
@@ -204,7 +213,7 @@ def _acting_user(caller: Caller, user_name: str) -> tuple[int, str, str | None]:
         return caller.user_id, caller.name, None
     if not user_name:
         return 0, "", "Say which user does it (user_name)."
-    user_id, err = _resolve_user(user_name)
+    user_id, err = _resolve_user(caller.household_id, user_name)
     return user_id, user_name, err
 
 
@@ -272,8 +281,9 @@ def list_pending_tasks(ctx: Context | None = None) -> list[dict]:
     they can only be completed from the app, by taking a photo.
     """
     today = local_today()
-    for_user, only_assigned = _task_scope(_caller(ctx))
-    with get_db() as db:
+    caller = _caller(ctx)
+    for_user, only_assigned = _task_scope(caller)
+    with get_db(caller.household_id) as db:
         tasks, _ = get_tasks_for_today(db, for_user, today, load_user=False, only_assigned=only_assigned)
         photo_needed = {
             tid for (tid,) in db.query(TaskCheck.task_id).filter(
@@ -302,8 +312,9 @@ def list_completed_tasks(ctx: Context | None = None) -> list[dict]:
     with a person's key: the ones they see in the app).
     Each item includes: id, name, frequency, completed_by, completed_at (local time HH:MM).
     """
-    for_user, only_assigned = _task_scope(_caller(ctx))
-    with get_db() as db:
+    caller = _caller(ctx)
+    for_user, only_assigned = _task_scope(caller)
+    with get_db(caller.household_id) as db:
         _, pairs = get_tasks_for_today(db, for_user, load_user=True, only_assigned=only_assigned)
         result = []
         for task, log in pairs:
@@ -334,7 +345,7 @@ def complete_task(task_id: int, user_name: str = "", ctx: Context | None = None)
         return err
 
     for_user, only_assigned = _task_scope(caller)
-    with get_db() as db:
+    with get_db(caller.household_id) as db:
         visible = _active_tasks(db, for_user, only_assigned=only_assigned)
         task = visible.filter(Task.id == task_id).first()
         if not task:
@@ -371,14 +382,15 @@ def add_task(
                            every_x_days  → number of days, e.g. "14"
         description:     Optional description shown below the task name.
     """
-    refused = _can_manage_tasks(_caller(ctx))
+    caller = _caller(ctx)
+    refused = _can_manage_tasks(caller)
     if refused:
         return refused
     config, err = _parse_freq_config(frequency_type, frequency_value)
     if err:
         return err
 
-    with get_db() as db:
+    with get_db(caller.household_id) as db:
         task = svc_create_task(db, name, description, frequency_type, config)
         return f"✓ Task '{task.name}' created ({_format_freq(frequency_type, config)})."
 
@@ -393,10 +405,11 @@ def delete_task(task_id: int, ctx: Context | None = None) -> str:
     Args:
         task_id: The id of the task to delete (use list_pending_tasks to find it).
     """
-    refused = _can_manage_tasks(_caller(ctx))
+    caller = _caller(ctx)
+    refused = _can_manage_tasks(caller)
     if refused:
         return refused
-    with get_db() as db:
+    with get_db(caller.household_id) as db:
         task = db.query(Task).filter(Task.id == task_id, Task.is_active.is_(True)).first()
         if not task:
             return f"Task with id {task_id} not found or already inactive."
@@ -435,7 +448,7 @@ def get_work_hours(week_of: str = "", ctx: Context | None = None) -> dict:
     except (ValueError, OverflowError):
         return {"error": f"Invalid date {week_of!r}: use YYYY-MM-DD."}
     only = caller.user_id if caller.role == ROLE_HOUSEKEEPER else None
-    with get_db() as db:
+    with get_db(caller.household_id) as db:
         return {
             "week_start": monday.isoformat(),
             "week_end": sunday.isoformat(),
@@ -471,8 +484,8 @@ def get_shopping_list(ctx: Context | None = None) -> list[dict]:
     Each item includes: entry_id, name, category, added_by.
     Use entry_id with mark_item_purchased or remove_from_shopping_list.
     """
-    _caller(ctx)  # refuses a key that no longer works
-    with get_db() as db:
+    caller = _caller(ctx)  # refuses a key that no longer works
+    with get_db(caller.household_id) as db:
         entries = get_active_list(db)
         return [
             {
@@ -498,11 +511,12 @@ def add_to_shopping_list(item_name: str, user_name: str = "", ctx: Context | Non
         user_name: Name of the user adding the item (must exist in the app).
                    With a person's own key, leave it empty: it's them.
     """
-    user_id, user_name, err = _acting_user(_caller(ctx), user_name)
+    caller = _caller(ctx)
+    user_id, user_name, err = _acting_user(caller, user_name)
     if err:
         return err
 
-    with get_db() as db:
+    with get_db(caller.household_id) as db:
         add_to_active_list(db, item_name=item_name, user_id=user_id, category="Otros")
         return f"✓ '{item_name}' added to the shopping list by {user_name}."
 
@@ -516,8 +530,8 @@ def mark_item_purchased(entry_id: int, ctx: Context | None = None) -> str:
     Args:
         entry_id: The entry_id from get_shopping_list.
     """
-    _caller(ctx)  # refuses a key that no longer works
-    with get_db() as db:
+    caller = _caller(ctx)  # refuses a key that no longer works
+    with get_db(caller.household_id) as db:
         mark_as_purchased(db, entry_id)
         return f"✓ Item (entry {entry_id}) marked as purchased."
 
@@ -531,8 +545,8 @@ def remove_from_shopping_list(entry_id: int, ctx: Context | None = None) -> str:
     Args:
         entry_id: The entry_id from get_shopping_list.
     """
-    _caller(ctx)  # refuses a key that no longer works
-    with get_db() as db:
+    caller = _caller(ctx)  # refuses a key that no longer works
+    with get_db(caller.household_id) as db:
         remove_from_active_list(db, entry_id)
         return f"✓ Item (entry {entry_id}) removed from the shopping list."
 
@@ -582,7 +596,7 @@ def get_my_health(ctx: Context | None = None) -> dict:
     if person is None:
         return {"error": NEEDS_PERSONAL_KEY}
     today = local_today()
-    with get_db() as db:
+    with get_db(person.household_id) as db:
         treatments, ailments = hs.own_health(db, person.user_id)
         hidden = bool(db.get(User, person.user_id).health_private)
         return {
@@ -601,7 +615,7 @@ def _run(ctx: Context | None, change) -> str:
     if person is None:
         return NEEDS_PERSONAL_KEY
     try:
-        with get_db() as db:
+        with get_db(person.household_id) as db:
             return change(db, person)
     except ValueError as e:
         return f"Not saved: {e}"
@@ -800,7 +814,7 @@ def get_dose_history(treatment_id: int, days: int = 7, ctx: Context | None = Non
     if person is None:
         return {"error": NEEDS_PERSONAL_KEY}
     try:
-        with get_db() as db:
+        with get_db(person.household_id) as db:
             return hs.dose_history(db, person.user_id, treatment_id, days)
     except ValueError as e:
         return {"error": str(e)}
@@ -948,7 +962,7 @@ def get_vital_signs(kind: str, days: int = 30, ctx: Context | None = None) -> di
     if person is None:
         return {"error": NEEDS_PERSONAL_KEY}
     try:
-        with get_db() as db:
+        with get_db(person.household_id) as db:
             items = vs.readings(db, person.user_id, kind, max(1, min(days, 3650)))
             return {"kind": kind, "readings": [vs.reading_dict(r) for r in items]}
     except ValueError as e:
@@ -1001,7 +1015,7 @@ def authorized(auth_header: str, api_key: str) -> bool:
     if api_key and secrets.compare_digest(auth_header.encode(), f"Bearer {api_key}".encode()):
         return True
     key = auth_header[7:].strip() if auth_header[:7].lower() == "bearer " else ""
-    with get_db() as db:
+    with get_db(ALL_HOUSEHOLDS) as db:
         return user_for_key(db, key, touch=False) is not None
 
 

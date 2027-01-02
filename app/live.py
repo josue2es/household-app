@@ -24,6 +24,7 @@ from datetime import datetime
 from nicegui import context, ui
 
 from app.database import db_epoch
+from app.household_scope import NoHousehold
 from app.services.task_service import LOCAL_TZ
 
 POLL_SECONDS = 4
@@ -71,7 +72,11 @@ class LiveView:
                 return
         else:
             current_epoch = None
-        current = self._fingerprint()
+        try:
+            current = self._fingerprint()
+        except NoHousehold:  # logged out in another tab
+            ui.navigate.to("/login")
+            return
         if current == self._last:
             self._last_epoch = current_epoch
             return

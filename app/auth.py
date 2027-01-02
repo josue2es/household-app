@@ -16,7 +16,8 @@ from datetime import datetime, timedelta
 
 from nicegui import app
 from app.database import get_db
-from app.models import User, ROLE_ADMIN, ROLE_FAMILY, ROLE_MANAGER, ROLE_HOUSEKEEPER
+from app.household_scope import ALL_HOUSEHOLDS, current_household, household_id, set_session_source
+from app.models import Household, User, ROLE_ADMIN, ROLE_FAMILY, ROLE_MANAGER, ROLE_HOUSEKEEPER
 
 log = logging.getLogger("household.auth")
 
@@ -25,9 +26,9 @@ log = logging.getLogger("household.auth")
 MAX_FAILED_LOGINS = 5
 LOCKOUT = timedelta(minutes=15)
 
-# (user name in lowercase, address) -> times of recent wrong passwords.
+# (household, user name in lowercase, address) -> times of recent wrong passwords.
 # Kept in memory: a restart forgets them, which is fine for a household app.
-_failed_logins: dict[tuple[str, str], list[datetime]] = {}
+_failed_logins: dict[tuple[int, str, str], list[datetime]] = {}
 
 # The page each role lands on after logging in.
 HOME_PAGES = {
@@ -46,11 +47,46 @@ def login(user_data: dict) -> None:
 
 
 def logout() -> None:
-    """Clear the session (the light/dark choice stays: it's the phone's, not the person's)."""
-    theme = app.storage.user.get("theme")
+    """Clear the session. What's the phone's, not the person's, stays: light/dark, and whose login page it opens."""
+    remember_household(_session_household_code())
+    kept = {key: app.storage.user.get(key) for key in ("theme", "household_code")}
     app.storage.user.clear()
-    if theme:
-        app.storage.user["theme"] = theme
+    app.storage.user.update({key: value for key, value in kept.items() if value})
+
+
+# ---------- Whose data this browser sees (app/household_scope.py) ----------
+
+def _session_household() -> int | None:
+    """The household of the person logged in on this browser. None: nobody, or not inside a web request."""
+    try:
+        user_id = current_user_id()
+    except RuntimeError:  # a background job: there's no browser
+        return None
+    if user_id is None:
+        return None
+    with get_db(ALL_HOUSEHOLDS) as db:
+        return db.query(User.household_id).filter(User.id == user_id).scalar()
+
+
+set_session_source(_session_household)
+
+
+def _session_household_code() -> str | None:
+    household = _session_household()
+    if household is None:
+        return None
+    with get_db(ALL_HOUSEHOLDS) as db:
+        return db.get(Household, household).invite_code
+
+
+def remember_household(code: str | None) -> None:
+    """This browser's login page is this household's from now on (household_service.login_household)."""
+    if code:
+        app.storage.user["household_code"] = code
+
+
+def remembered_household() -> str | None:
+    return app.storage.user.get("household_code")
 
 
 def is_authenticated() -> bool:
@@ -75,7 +111,7 @@ def current_user() -> dict | None:
     if nobody is logged in or their account was deleted or deactivated.
     """
     user_id = current_user_id()
-    if user_id is None:
+    if user_id is None or current_household() is None:
         return None
     with get_db() as db:
         user = db.get(User, user_id)
@@ -88,16 +124,17 @@ def home_page(role: str) -> str:
     return HOME_PAGES.get(role, "/tasks")
 
 
-def authenticate(username: str, password: str) -> dict | None:
+def authenticate(username: str, password: str, household: int | None = None) -> dict | None:
     """
-    Verify credentials. Returns a dict of user data on success, None on failure.
+    Verify credentials in this household (the one in use, if not given):
+    another one can have someone with the same name. Returns a dict of user data on success, None on failure.
 
     Why a dict instead of the User object? Because the DB session closes
     at the end of this function. If we returned the User object, accessing
     user.id later would crash with DetachedInstanceError — the object is
     no longer connected to a session that can load its data.
     """
-    with get_db() as db:
+    with get_db(household) as db:
         user = db.query(User).filter(User.name == username, User.is_active.is_(True),
                                      User.has_login.is_(True)).first()
         if user and user.check_password(password):
@@ -116,9 +153,9 @@ def _user_dict(user: User) -> dict:
     }
 
 
-def list_users() -> list[tuple[int, str, str]]:
-    """For the login dropdown: returns [(id, name, color), ...] of active users (not the profiles)."""
-    with get_db() as db:
+def list_users(household: int | None = None) -> list[tuple[int, str, str]]:
+    """For a household's login page: returns [(id, name, color), ...] of active users (not the profiles)."""
+    with get_db(household) as db:
         users = db.query(User).filter(User.is_active.is_(True), User.has_login.is_(True)).order_by(User.name).all()
         return [(u.id, u.name, u.avatar_color) for u in users]
 
@@ -141,7 +178,7 @@ def client_address(request) -> str:
     return host
 
 
-def _recent_failures(key: tuple[str, str], now: datetime) -> list[datetime]:
+def _recent_failures(key: tuple[int, str, str], now: datetime) -> list[datetime]:
     recent = [t for t in _failed_logins.get(key, []) if now - t < LOCKOUT]
     if recent:
         _failed_logins[key] = recent
@@ -150,19 +187,25 @@ def _recent_failures(key: tuple[str, str], now: datetime) -> list[datetime]:
     return recent
 
 
-def login_wait(username: str, address: str, now: datetime | None = None) -> timedelta | None:
+def _failures_key(username: str, address: str, household: int | None) -> tuple[int, str, str]:
+    return (household or household_id(), username.lower(), address)
+
+
+def login_wait(username: str, address: str, now: datetime | None = None, *,
+               household: int | None = None) -> timedelta | None:
     """How long this user must wait to try again from this address, or None if they can try now."""
     now = now or datetime.now()
-    recent = _recent_failures((username.lower(), address), now)
+    recent = _recent_failures(_failures_key(username, address, household), now)
     if len(recent) >= MAX_FAILED_LOGINS:
         return recent[-1] + LOCKOUT - now
     return None
 
 
-def record_failed_login(username: str, address: str, now: datetime | None = None) -> int:
+def record_failed_login(username: str, address: str, now: datetime | None = None, *,
+                        household: int | None = None) -> int:
     """Count a wrong password. Returns how many attempts are left before the lock."""
     now = now or datetime.now()
-    key = (username.lower(), address)
+    key = _failures_key(username, address, household)
     recent = _recent_failures(key, now) + [now]
     _failed_logins[key] = recent
     if len(recent) == MAX_FAILED_LOGINS:
@@ -171,6 +214,6 @@ def record_failed_login(username: str, address: str, now: datetime | None = None
     return max(0, MAX_FAILED_LOGINS - len(recent))
 
 
-def clear_failed_logins(username: str, address: str) -> None:
+def clear_failed_logins(username: str, address: str, *, household: int | None = None) -> None:
     """After a successful login, start counting from zero again."""
-    _failed_logins.pop((username.lower(), address), None)
+    _failed_logins.pop(_failures_key(username, address, household), None)

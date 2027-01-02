@@ -36,8 +36,9 @@ from urllib.parse import urlsplit
 from sqlalchemy.orm import Session
 
 from app.database import DATA_DIR, get_db
+from app.household_scope import household_id, in_this_household
 from app.models import (
-    DEFAULT_HOUSEHOLD_ID, KIND_SUPPLEMENT, ROLE_HOUSEKEEPER, ROLE_MANAGER, AppState, PushSubscription, User,
+    KIND_SUPPLEMENT, ROLE_HOUSEKEEPER, ROLE_MANAGER, AppState, PushSubscription, User,
 )
 
 log = logging.getLogger("household.push")
@@ -111,6 +112,8 @@ def save_subscription(db: Session, user_id: int, subscription: dict, user_agent:
         raise ValueError("Suscripción inválida")
     row = db.query(PushSubscription).filter(PushSubscription.endpoint == endpoint).first()
     if row is None:
+        # The phone may have been someone's of another household
+        remove_subscription(db, endpoint)
         row = PushSubscription(endpoint=endpoint)
         db.add(row)
     row.user_id, row.p256dh, row.auth = user_id, p256dh, auth
@@ -134,7 +137,9 @@ def _is_push_service(endpoint: str) -> bool:
 
 
 def remove_subscription(db: Session, endpoint: str) -> None:
-    db.query(PushSubscription).filter(PushSubscription.endpoint == endpoint).delete()
+    """Forget this phone, whoever's it is: in any household, since an endpoint is a single phone."""
+    (db.query(PushSubscription).execution_options(all_households=True)
+     .filter(PushSubscription.endpoint == endpoint).delete())
 
 
 def is_subscribed(db: Session, user_id: int, endpoint: str) -> bool:
@@ -189,7 +194,7 @@ def send(user_ids: list[int], title: str, body: str, url: str = "/", tag: str | 
 def notify(user_ids: list[int], title: str, body: str, url: str = "/", tag: str | None = None) -> None:
     """send() in the background, so the person who caused it never waits."""
     if user_ids:
-        threading.Thread(target=send, args=(user_ids, title, body, url, tag), daemon=True).start()
+        threading.Thread(target=in_this_household(send), args=(user_ids, title, body, url, tag), daemon=True).start()
 
 
 def users_with_role(db: Session, role: str) -> list[int]:
@@ -227,7 +232,7 @@ def morning_reminder(now: datetime) -> bool:
         return False
     today = now.date().isoformat()
     with get_db() as db:
-        state = db.get(AppState, {"household_id": DEFAULT_HOUSEHOLD_ID, "key": REMINDER_STATE_KEY})
+        state = db.get(AppState, {"household_id": household_id(), "key": REMINDER_STATE_KEY})
         if state is not None and state.value == today:
             return False  # already done today
         if state is None:

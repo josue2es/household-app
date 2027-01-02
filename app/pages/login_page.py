@@ -1,6 +1,10 @@
 """
 Login page — tap your name, then type your password.
 
+With several households on the server, each has its own link (/casa/<code>),
+and the phone remembers which one it opened: nobody sees the names of another
+family. Without one, the page asks for the code.
+
 The phone remembers who logged in last (in the browser's localStorage)
 and selects them the next time, so usually only the password is needed.
 """
@@ -9,6 +13,7 @@ import math
 
 from nicegui import ui
 from app import auth, theme
+from app.services.household_service import find_by_code, login_household
 from app.ui_helpers import show_error
 
 LAST_USER_KEY = "hogar-last-user"
@@ -20,14 +25,18 @@ SELECTED_CLASSES = "hogar-highlight"  # see theme.css
 def render():
     """Render the login page."""
     theme.apply_theme()
+    household = login_household(auth.remembered_household())
     with ui.column().classes("w-full max-w-sm mx-auto px-4 pb-6 pt-14 gap-6"):
         # Branding
         with ui.column().classes("items-center w-full gap-1"):
             ui.image("/pwa/icon-192.png").classes("w-20 h-20 rounded-2xl shadow-md")
             ui.label("Hogar").classes("text-3xl font-bold mt-3")
-            ui.label("¿Quién eres?").classes("text-muted")
+            ui.label("¿Quién eres?" if household else "¿Cuál es tu casa?").classes("text-muted")
 
-        users = auth.list_users()
+        if household is None:
+            _ask_household()
+            return
+        users = auth.list_users(household.id)
         if not users:
             with ui.card().classes("w-full p-5"):
                 ui.label("No se encontraron usuarios. Crea uno desde el CLI de administración.").classes(
@@ -60,17 +69,17 @@ def render():
 
             def attempt_login():
                 name = selected["name"] or ""
-                wait = auth.login_wait(name, address)
+                wait = auth.login_wait(name, address, household=household.id)
                 if wait:
                     _show_locked(wait.total_seconds())
                     return
-                user = auth.authenticate(name, password_input.value or "")
+                user = auth.authenticate(name, password_input.value or "", household.id)
                 if user:
-                    auth.clear_failed_logins(name, address)
+                    auth.clear_failed_logins(name, address, household=household.id)
                     auth.login(user)
                     ui.navigate.to(auth.home_page(user["role"]))
                     return
-                attempts_left = auth.record_failed_login(name, address)
+                attempts_left = auth.record_failed_login(name, address, household=household.id)
                 if attempts_left == 0:
                     _show_locked(auth.LOCKOUT.total_seconds())
                 elif attempts_left <= 2:
@@ -118,6 +127,23 @@ def render():
                     if (tile) tile.click();
                 }} catch (e) {{}}
             """), once=True)
+
+
+def _ask_household():
+    """A phone that hasn't opened its household's link yet."""
+    def enter():
+        household = find_by_code(code.value)
+        if household is None:
+            show_error("No encontramos esa casa. Revisa el código.")
+            return
+        ui.navigate.to(household.login_path)
+
+    with ui.card().classes("w-full p-5 gap-3"):
+        ui.label("Abre el enlace de tu casa, o pégalo aquí. Lo tiene quien la administra, en Usuarios.").classes(
+            "text-sm text-muted")
+        code = ui.input("Enlace o código de la casa").classes("w-full").props("outlined autocapitalize=off")
+        code.on("keydown.enter", enter)
+        ui.button("Continuar", on_click=enter).classes("w-full").props("size=lg color=primary")
 
 
 def _show_locked(seconds: float):

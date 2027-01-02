@@ -64,7 +64,7 @@ def test_what_the_agent_writes_shows_up_by_itself(open_app, base_url):
         "from app.services.agent_key_service import create_key\n"
         "from app import mcp_server as ms\n"
         "from types import SimpleNamespace\n"
-        "with get_db() as db:\n"
+        "with get_db(1) as db:\n"
         "    uid = db.query(User).filter(User.name == 'Marta').one().id\n"
         "    key = create_key(db, uid, 'Agente de prueba')[1]\n"
         "ctx = SimpleNamespace(headers={'authorization': 'Bearer ' + key})\n"
@@ -228,7 +228,7 @@ from app.services.agent_key_service import create_key
 from app.services.health_service import add_ailment, add_treatment, own_health
 words = "Amoxicilina con ácido clavulánico 875 mg / 125 mg en tabletas recubiertas"
 one_word = "Paracetamol/Clorfenamina/Fenilefrina/Dextrometorfano"
-with get_db() as db:
+with get_db(1) as db:
     users = {u.name: u for u in db.query(User)}
     for name in ("Rosa", "Marta"):
         for medicine in (words, one_word):
@@ -323,7 +323,7 @@ from app.database import get_db
 from app.models import User
 from app.services import health_service as hs
 today = hs.local_today()
-with get_db() as db:
+with get_db(1) as db:
     rosa = db.query(User).filter(User.name == "Rosa").one().id
     t = hs.add_treatment(db, rosa, name="Losartán 50 mg", dose="1 tableta", dose_times="00:00", stock=8)
     t.start_date = today - timedelta(days=30)
@@ -421,7 +421,7 @@ from app.models import User
 from app.services import health_service as hs, vitals_service as vs
 from app.services.task_service import LOCAL_TZ
 now = datetime.now(LOCAL_TZ)
-with get_db() as db:
+with get_db(1) as db:
     ids = {u.name: u.id for u in db.query(User)}
     hs.add_caregiver(db, ids["Leo"], ids["Ana"])
     for days, high, low in ((20, 142, 91), (12, 138, 88), (5, 131, 85), (1, 128, 82)):

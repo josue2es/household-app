@@ -16,6 +16,7 @@ from nicegui import app, context, ui
 from app import auth, theme
 from app.live import LiveView
 from app.database import get_db
+from app.household_scope import ALL_HOUSEHOLDS
 from app.models import ROLE_ADMIN, ROLE_FAMILY, ROLE_MANAGER, ROLE_HOUSEKEEPER, ROLE_LABELS
 from app.services.task_service import LOCAL_TZ, MONTH_SHORT as MONTH_NAMES, WEEKDAY_NAMES
 from app.services.check_service import (
@@ -359,7 +360,7 @@ async def _handle_logout():
     except TimeoutError:
         endpoint = None  # the phone didn't answer: don't keep the person waiting
     if endpoint:
-        with get_db() as db:
+        with get_db(ALL_HOUSEHOLDS) as db:  # nobody is logged in any more
             push_service.remove_subscription(db, endpoint)
     ui.navigate.to("/login")
 

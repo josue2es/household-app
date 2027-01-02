@@ -17,6 +17,8 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from app.database import get_db
+from app.household_scope import ALL_HOUSEHOLDS
 from app.models import ROLE_ADMIN, ROLE_FAMILY, Invite, User
 from app.services.user_service import AVATAR_COLORS, create_user, next_user_id
 
@@ -46,11 +48,18 @@ def create_invite(db: Session, admin_id: int, label: str) -> tuple[Invite, str]:
         raise ValueError(f"Hasta {MAX_LABEL} caracteres")
     token = secrets.token_urlsafe(32)
     now = datetime.utcnow()
-    invite = Invite(household_id=admin.household_id, label=label, token_hash=_hash(token),
+    invite = Invite(label=label, token_hash=_hash(token),
                     created_by_user_id=admin.id, created_at=now, expires_at=now + VALID_FOR)
     db.add(invite)
     db.flush()
     return invite, token
+
+
+def household_of_invite(token: str) -> int | None:
+    """Which household this link is for, or None if it can't be used. Use its data for the rest."""
+    with get_db(ALL_HOUSEHOLDS) as db:
+        invite = find_invite(db, token)
+        return invite.household_id if invite is not None else None
 
 
 def _open(db: Session, now: datetime | None = None):
@@ -85,7 +94,4 @@ def accept_invite(db: Session, token: str, name: str, password: str, now: dateti
                               .update({"closed_at": datetime.utcnow()})):
         raise ValueError(NOT_VALID)
     color = AVATAR_COLORS[next_user_id(db) % len(AVATAR_COLORS)]
-    user = create_user(db, name, ROLE_FAMILY, color, password)
-    user.household_id = invite.household_id
-    db.flush()
-    return user
+    return create_user(db, name, ROLE_FAMILY, color, password)

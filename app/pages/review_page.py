@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from nicegui import ui, run
 
 from app.database import get_db
+from app.household_scope import in_this_household
 from app.live import LiveView
 from app.services.push_service import notify_new_rating
 from app.services.day_off_service import is_day_off
@@ -232,7 +233,7 @@ def _render_check_card(check: dict, can_edit: bool, can_delete: bool, refresh):
                 manager = require_role(ROLE_MANAGER)
                 if manager is None:
                     return
-                await run.io_bound(submit_photo, check_id, manager["id"], image_bytes)
+                await run.io_bound(in_this_household(submit_photo), check_id, manager["id"], image_bytes)
                 show_success("Foto guardada")
                 refresh()
 

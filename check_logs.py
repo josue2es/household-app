@@ -1,7 +1,7 @@
 ﻿from app.database import get_db
 from app.models import TaskLog
 
-with get_db() as db:
+with get_db(1) as db:
     logs = db.query(TaskLog).all()
     print(f'Total logs in DB: {len(logs)}')
     for log in logs[-10:]:

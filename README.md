@@ -55,6 +55,18 @@ Every completion is recorded in the database with a timestamp and the user who d
 
 ---
 
+### Several families on one server
+
+One installed server can serve several families (the code calls them *households*). Each has its own people, tasks, photos, shopping list and health information, and never sees another one's. Nothing changes while there's only one.
+
+- **Add one** with the [Admin CLI](#households): it asks for the family's name and its first admin's name and password. There's no open sign-up, because each family means keeping other people's health information. That admin adds the rest on **Usuarios**, as always.
+- **Logging in.** With more than one family, the login page no longer shows everybody's names: each family has its own link (`/casa/<code>`), which a phone opens once and then remembers, also after logging out. Admins find it on **Usuarios** → **Enlace de la casa**. A phone that hasn't opened it is asked for the link or code. In the iPhone's installed app, which doesn't share what Safari remembers, paste it there. Whoever has the link sees the family's names, but still needs a password.
+- **AI agents** use [personal keys](#two-kinds-of-keys), which only reach their person's family. The shared key (`MCP_API_KEY`) is the first family's.
+- **Reminders** are sent family by family; if one fails, the others still get theirs. All families share `LOCAL_TZ` (see [Timezone](#timezone)) and the settings in `.env`, including the Gemini key.
+- **Backups** hold every family together. Whoever runs the server can read all of it, private entries included: tell the other families so.
+
+How they're kept apart: every row has a `household_id`, and `app/household_scope.py` adds "only this household's" to every query, in a single place. `get_db()` takes the household from the person logged in, `get_db(household_id)` from the code, and with neither it raises an error instead of showing everything. A new table must inherit `InHousehold` (`tests/test_households.py` checks it). Raw SQL is refused, and code that runs in another thread must be wrapped with `in_this_household`.
+
 ### Roles
 
 Every user has one of four roles. It decides which tabs they see at the bottom and which pages they can open (any other page sends them back to their own start page).
@@ -571,7 +583,7 @@ Besides the web UI, the app runs a second server that exposes tasks, the shoppin
 
 | Key | Made with | Who the agent is | Can |
 |---|---|---|---|
-| The household's shared key | `MCP_API_KEY` in `.env` | The household | Tasks and groceries, as anyone (it names the `user_name` who does each thing), and reading the working hours. No health information |
+| The household's shared key | `MCP_API_KEY` in `.env` | The household (the first one, if there are [several](#several-families-on-one-server)) | Tasks and groceries, as anyone (it names the `user_name` who does each thing), and reading the working hours. No health information |
 | A person's own key (`hogar_…`) | **Salud** → *Crear una clave*, or the [Admin CLI](#agent-keys) | That person | What their role can do in the app: housekeepers and family members can't create or delete tasks, and see the tasks they see in the app. It acts only as that person (`user_name` can be left out). It reads and updates **only that person's** health information |
 
 The agent sends either one as `Authorization: Bearer <key>` (SSE mode). In stdio mode, put a personal key in the `MCP_USER_KEY` environment variable of the server's process (in the client's JSON config, under `"env"`); without it, the agent is the household. A key that was revoked or mistyped is refused.
@@ -670,7 +682,20 @@ uv run python -m app.admin --update  # update mode: existing records are overwri
 5. Import tasks from CSV
 6. Export current data to CSV
 7. Manage agent keys (MCP)
+8. Households (families)
 ```
+
+With several [families](#several-families-on-one-server), everything here is about one of them at a time, shown under the title: the first one, until you pick another in option 8.
+
+### Households
+
+| Option | Description |
+|---|---|
+| List households and their login links | Each family's `/casa/<code>` |
+| Work with another household | The rest of this tool (users, tasks, CSV import and export...) is about that one |
+| Add a household | Its name, and its first admin's name and password |
+| Rename a household | The first one is called "Mi casa" until you do |
+| Delete a household | Everything it has: people, tasks, photos, shopping list and health information. The first one can't be deleted |
 
 ### User management
 
@@ -819,7 +844,7 @@ SQLite file: `data/household.db`
 
 | Table | Purpose |
 |---|---|
-| `households` | The homes: name, time zone and invite code. For now there is one, number 1, and nothing reads its time zone or code yet |
+| `households` | The [families](#several-families-on-one-server): name, the code of their login link, and time zone (not used yet) |
 | `users` | App users with bcrypt-hashed passwords, avatar colors, role, active flag, and how much of the [news](#recorrido-guiado-y-novedades) they've seen |
 | `tasks` | Task definitions (name, frequency type, frequency config as JSON) |
 | `task_logs` | Immutable completion records (task, user, timestamp) |
@@ -839,7 +864,7 @@ SQLite file: `data/household.db`
 | `vital_signs` | Each person's blood pressure, glucose, weight and temperature readings, with when they were measured and the caregiver who noted them |
 | `agent_keys` | Each person's [agent keys](#agent-keys) (only their hash) |
 
-Every table except `households` has a `household_id`: the home each row belongs to. The app still serves a single home, so it is always 1. Names of people and products are unique within a home, not in the whole database.
+Every table except `households` has a `household_id`: the home each row belongs to. `app/household_scope.py` filters by it. Names of people and products are unique within a home, not in the whole database.
 
 Completed tasks are **never deleted** from `task_logs` — the full history is always queryable. Tasks themselves use soft-delete (`is_active = false`) to preserve the log trail.
 

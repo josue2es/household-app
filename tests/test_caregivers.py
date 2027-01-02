@@ -10,8 +10,9 @@ import pytest
 from app import mcp_server as ms
 from app.database import get_db
 from app.models import (
-    ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, DoseLog, Household, Treatment, User,
+    ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER, DoseLog, Treatment, User,
 )
+from app.services.household_service import create_household
 from app.services import health_service as hs
 from app.services import push_service
 from app.services.agent_key_service import create_key
@@ -90,16 +91,14 @@ def test_a_caregiver_sees_hidden_entries_but_not_the_private_ones(users, leo, an
 
 
 def test_who_can_be_named(users, leo, ana):
+    stranger = create_household("Otra casa", "Eva", "secret123")
+    with get_db(stranger.id) as db:
+        stranger_id = db.query(User).one().id
     with get_db() as db:
-        home = Household(name="Otra casa", timezone="America/Bogota")
-        db.add(home)
-        db.flush()
-        stranger = User(name="Eva", role=ROLE_ADMIN, household_id=home.id, password_hash="x", is_active=True)
-        db.add(stranger)
         db.get(User, users[ROLE_MANAGER]).is_active = False
         db.flush()
         assert [u.name for u in hs.possible_caregivers(db, leo)] == ["Rosa"]
-        for wrong in (leo, stranger.id, users[ROLE_MANAGER], 999):
+        for wrong in (leo, stranger_id, users[ROLE_MANAGER], 999):
             with pytest.raises(ValueError):
                 hs.add_caregiver(db, leo, wrong)
         hs.add_caregiver(db, leo, ana)  # again: nothing happens

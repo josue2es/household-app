@@ -100,7 +100,7 @@ def set_news_seen():
         code = ("import sys; from app import changelog; from app.database import get_db\n"
                 "from app.models import User\n"
                 "behind = sys.argv[2]\n"
-                "with get_db() as db:\n"
+                "with get_db(1) as db:\n"
                 "    user = db.query(User).filter(User.name == sys.argv[1]).one()\n"
                 "    user.news_seen = (None if behind == 'None' else\n"
                 "                      changelog.entries_for(user.role)[int(behind) - 1].id - 1)")

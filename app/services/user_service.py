@@ -10,8 +10,9 @@ import secrets
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.household_scope import household_id
 from app.models import (
-    BCRYPT_MAX_PASSWORD_BYTES, DEFAULT_HOUSEHOLD_ID, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER,
+    BCRYPT_MAX_PASSWORD_BYTES, ROLE_ADMIN, ROLE_FAMILY, ROLE_HOUSEKEEPER, ROLE_MANAGER,
     ActiveShoppingItem, AppState, PushSubscription, TaskLog, User,
 )
 
@@ -42,31 +43,27 @@ def list_users(db: Session) -> list[User]:
     return db.query(User).order_by(User.is_active.desc(), User.name).all()
 
 
-def _last_deleted_id(db: Session) -> AppState | None:
-    # Ids are shared by every household, so this is kept once, under household 1.
-    return db.get(AppState, {"household_id": DEFAULT_HOUSEHOLD_ID, "key": LAST_DELETED_ID_KEY})
-
-
 def next_user_id(db: Session) -> int:
     """
     An id no user ever had. SQLite would give the last user's id again after
     they're deleted, and the new person would inherit what still points to it:
     the old phone's login and notifications, and the history of tasks.
     Use it wherever a user is created.
+    Ids are shared by every household, so it looks in all of them.
     """
-    state = _last_deleted_id(db)
-    used = [int(state.value) if state is not None else 0]
+    deleted = db.query(AppState.value).filter(AppState.key == LAST_DELETED_ID_KEY)
+    used = [int(value) for (value,) in deleted.execution_options(all_households=True)]
     # The other tables cover users deleted before that id was remembered.
     for column in (User.id, PushSubscription.user_id, TaskLog.user_id, ActiveShoppingItem.added_by_user_id):
-        used.append(db.query(func.max(column)).scalar() or 0)
+        used.append(db.query(func.max(column)).execution_options(all_households=True).scalar() or 0)
     return max(used) + 1
 
 
 def remember_deleted_id(db: Session, user_id: int) -> None:
     """Call it when deleting a user, so next_user_id never gives their id to someone else."""
-    state = _last_deleted_id(db)
+    state = db.get(AppState, {"household_id": household_id(), "key": LAST_DELETED_ID_KEY})
     if state is None:
-        state = AppState(household_id=DEFAULT_HOUSEHOLD_ID, key=LAST_DELETED_ID_KEY, value="0")
+        state = AppState(key=LAST_DELETED_ID_KEY, value="0")
         db.add(state)
     state.value = str(max(int(state.value), user_id))
 
@@ -83,11 +80,11 @@ def _free_name(db: Session, name: str, user_id: int | None = None) -> str:
     return name
 
 
-def create_profile(db: Session, name: str, household_id: int) -> User:
+def create_profile(db: Session, name: str) -> User:
     """Someone who doesn't use the app: no login, nor a password anyone knows. Raises ValueError."""
     name = _free_name(db, name)
     user_id = next_user_id(db)
-    user = User(id=user_id, household_id=household_id, name=name, role=ROLE_FAMILY,
+    user = User(id=user_id, name=name, role=ROLE_FAMILY,
                 avatar_color=AVATAR_COLORS[user_id % len(AVATAR_COLORS)], is_active=True)
     user.set_password(secrets.token_urlsafe(32))
     user.has_login = False
@@ -102,9 +99,18 @@ def rename_profile(db: Session, user: User, name: str) -> None:
 
 def create_user(db: Session, name: str, role: str, avatar_color: str, password: str) -> User:
     """Create a manager, housekeeper or family account. Raises ValueError with a message for the user."""
-    name = _free_name(db, name)
     if role not in MANAGED_ROLES:
         raise ValueError("Rol no válido")
+    return _create_user(db, name, role, avatar_color, password)
+
+
+def create_first_admin(db: Session, name: str, password: str) -> User:
+    """The admin a new household starts with (household_service.create_household). Raises ValueError."""
+    return _create_user(db, name, ROLE_ADMIN, "indigo", password)
+
+
+def _create_user(db: Session, name: str, role: str, avatar_color: str, password: str) -> User:
+    name = _free_name(db, name)
     problem = password_problem(password)
     if problem:
         raise ValueError(problem)
